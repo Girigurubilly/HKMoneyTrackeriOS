@@ -69,6 +69,9 @@ struct ReportDetail: View {
     @State private var trendWindow = 6
     @State private var openIncome = true
     @State private var openExpense = true
+    @State private var editMortgage = false
+    @State private var editTrip: String? = nil
+    @State private var addTrip = false
     private var month: String { TodayPage.monthKey(Date()) }
     var body: some View {
         ScrollView {
@@ -624,7 +627,17 @@ struct ReportDetail: View {
                 }
                 .padding(16)
             }
-            RecordBrowser(storeKey: "mortgage")
+            Button(Copy.zh ? "更新按揭" : "Update mortgage") { editMortgage = true }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.white)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .background(Ink.accent)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .padding(.horizontal, 16)
+        }
+        .sheet(isPresented: $editMortgage) {
+            RecordEdit(storeKey: "mortgage", rowId: row?["id"] as? String)
         }
     }
     private func livingTile(_ title: String, _ value: String) -> some View {
@@ -638,39 +651,93 @@ struct ReportDetail: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
     private var travel: some View {
-        let year = String(TodayPage.dayKey(Date()).prefix(4))
-        let travelIds = Set(book.categories.filter { Copy.name($0.name, $0.nameZh).contains("旅") || $0.name.lowercased().contains("travel") }.map(\.id))
-        let ytd = book.transactions.filter { !$0.planned && $0.type == "expense" && $0.date.hasPrefix(year) && travelIds.contains($0.categoryId) }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) }
-        let budget = book.trips.reduce(0) { $0 + $1.cashBudget }
+        let today = TodayPage.dayKey(Date())
+        let year = String(today.prefix(4))
+        let current = book.trips.filter { $0.end >= today }.sorted { $0.start < $1.start }
+        let past = book.trips.filter { $0.end < today }.sorted { $0.end > $1.end }
+        let budget = book.trips.filter { $0.start.hasPrefix(year) || $0.end.hasPrefix(year) }.reduce(0) { $0 + $1.cashBudget }
+        let linked = book.transactions.filter { !$0.planned && $0.type == "expense" && $0.date.hasPrefix(year) && !book.tripId(of: $0.id).isEmpty }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let travelIds = Set(book.categories.filter { Copy.name($0.name, $0.nameZh).contains("旅") || $0.name.lowercased().contains("travel") }.flatMap { cat in [cat.id] + book.categories.filter { $0.parentId == cat.id }.map(\.id) })
+        let unlinked = book.transactions.filter { !$0.planned && $0.type == "expense" && $0.date.hasPrefix(year) && book.tripId(of: $0.id).isEmpty && travelIds.contains($0.categoryId) }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let ytd = linked + unlinked
         return VStack(alignment: .leading, spacing: 12) {
             Card {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.zh ? "今年旅費" : "Travel this year").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Text(Copy.money(ytd, "HKD")).font(.system(size: 28, weight: .semibold)).monospacedDigit()
-                    if budget > 0 {
-                        Text((Copy.zh ? "預算 " : "Budget ") + Copy.money(budget, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        Track(value: ytd / budget, tint: ytd > budget ? Ink.expense : Ink.accent)
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.zh ? "今年旅費" : "Travel this year").font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.accent)
+                        Text(Copy.money(ytd, "HKD")).font(.system(size: 28, weight: .semibold)).monospacedDigit()
+                        Text("/ " + (budget > 0 ? Copy.money(budget, "HKD") : (Copy.zh ? "未設定" : "Not set"))).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    ZStack {
+                        Ring(paid: budget > 0 ? min(ytd / budget, 1) : 0, size: 64, stroke: 5, tone: budget > 0 && ytd > budget ? Ink.expense : Ink.income)
+                        Text(budget > 0 ? "\(Int((ytd / budget * 100).rounded()))%" : "—").font(.system(size: 11, weight: .semibold))
                     }
                 }
                 .padding(16)
-            }
-            ForEach(book.trips) { trip in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(Copy.name(trip.name, trip.nameZh)).font(.system(size: 16, weight: .semibold))
-                        Spacer()
-                        if trip.cashBudget > 0 { Text(Copy.money(trip.cashBudget, "HKD")).font(.system(size: 14, weight: .semibold)).monospacedDigit() }
-                    }
-                    Text("\(trip.start) – \(trip.end)").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                HStack(spacing: 8) {
+                    livingTile(Copy.zh ? "已連結" : "Linked", Copy.money(linked, "HKD"))
+                    livingTile(Copy.zh ? "未連結" : "Unlinked", Copy.money(unlinked, "HKD"))
                 }
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Ink.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .padding(.horizontal, 16)
+                .padding(.bottom, 16)
             }
-            RecordBrowser(storeKey: "trips")
+            HStack {
+                Text(Copy.zh ? "旅程" : "Trips").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                Spacer()
+                Button { addTrip = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
+            }
+            .padding(.horizontal, 16)
+            ForEach(current) { trip in tripCard(trip, today: today) }
+            if current.isEmpty { Text(Copy.zh ? "未有行程" : "No trips").foregroundStyle(Ink.muted).padding(.horizontal, 20) }
+            if !past.isEmpty {
+                Text(Copy.zh ? "已完結" : "Past trips").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20).padding(.top, 8)
+                ForEach(past) { trip in tripCard(trip, today: today) }
+            }
         }
+        .sheet(isPresented: $addTrip) { RecordEdit(storeKey: "trips", rowId: nil) }
+        .sheet(item: Binding(get: { editTrip.map { RowPick(id: $0) } }, set: { editTrip = $0?.id })) { pick in
+            RecordEdit(storeKey: "trips", rowId: pick.id)
+        }
+    }
+    private func tripCard(_ trip: Trip, today: String) -> some View {
+        let paid = book.transactions.filter { book.tripId(of: $0.id) == trip.id && !$0.planned && $0.type == "expense" }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let scheduled = book.rawRows("adhocBudgets").filter { ($0["tripId"] as? String) == trip.id && $0["paidOn"] == nil }.reduce(0.0) { sum, row in
+            let amount = (row["amount"] as? NSNumber)?.doubleValue ?? 0
+            let currency = (row["currency"] as? String) ?? "HKD"
+            return sum + book.toHKD(amount, currency)
+        }
+        let left = max(0, trip.cashBudget - paid - scheduled)
+        let live = trip.start <= today && today <= trip.end
+        return Button { editTrip = trip.id } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(Copy.name(trip.name, trip.nameZh)).font(.system(size: 16, weight: .semibold)).foregroundStyle(Ink.foreground)
+                            if live { Text(Copy.zh ? "出發中" : "On trip").font(.system(size: 10, weight: .semibold)).padding(.horizontal, 6).padding(.vertical, 2).background(Color(red: 0.89, green: 0.97, blue: 0.91)).foregroundStyle(Ink.income).clipShape(Capsule()) }
+                        }
+                        Text("\(trip.start) – \(trip.end)").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    if trip.cashBudget > 0 {
+                        Text("\(Int(((paid + scheduled) / trip.cashBudget * 100).rounded()))%").font(.system(size: 13, weight: .semibold)).foregroundStyle(paid + scheduled > trip.cashBudget ? Ink.expense : Ink.income)
+                    }
+                }
+                HStack {
+                    Text((Copy.zh ? "已付 " : "Paid ") + Copy.money(paid, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.expense)
+                    Spacer()
+                    Text((Copy.zh ? "預留 " : "Planned ") + Copy.money(scheduled, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.watch)
+                    Spacer()
+                    Text((Copy.zh ? "尚餘 " : "Left ") + Copy.money(left, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.income)
+                }
+            }
+            .padding(16)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+        .buttonStyle(PressStyle())
     }
     private func summaryList(_ heading: String, _ key: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -948,6 +1015,10 @@ struct MoreDetail: View {
                     CategoryEditor()
                 } else if key == "regulars" {
                     RegularsBoard()
+                } else if key == "adhoc" {
+                    AdhocBoard()
+                } else if key == "wishlist" {
+                    WishlistBoard()
                 } else {
                     RecordBrowser(storeKey: storeKey)
                 }

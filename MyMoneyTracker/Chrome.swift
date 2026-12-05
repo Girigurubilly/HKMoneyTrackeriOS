@@ -238,6 +238,9 @@ struct AddSheet: View {
     @State private var day = TodayPage.dayKey(Date())
     @State private var picking: String? = nil
     @State private var showDate = false
+    @State private var extra = ""
+    @State private var tripId = ""
+    @State private var adhoc = false
 
     var body: some View {
         GeometryReader { geo in
@@ -260,7 +263,9 @@ struct AddSheet: View {
                     }
                 }
                 .background(Ink.background)
-                if let picking { chooser(picking) }
+                if picking == "category" {
+                    categoryPage
+                } else if let picking { chooser(picking) }
             }
         }
         .onAppear {
@@ -317,6 +322,9 @@ struct AddSheet: View {
                 if kind == "transfer" {
                     Hairline()
                     line(Copy.zh ? "轉去" : "To", accountName(toAccountId)) { picking = "to" }
+                } else {
+                    Hairline()
+                    line(Copy.zh ? "分類" : "Category", categoryName) { picking = "category" }
                 }
                 Hairline()
                 Button { showDate.toggle() } label: {
@@ -330,26 +338,91 @@ struct AddSheet: View {
                 }
                 .buttonStyle(PressStyle())
                 if showDate {
-                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: [], onPick: { day = $0 })
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 8)
+                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: [], onPick: { picked in
+                        day = picked
+                        if tripId.isEmpty { tripId = book.trips.first { $0.start <= picked && picked <= $0.end }?.id ?? "" }
+                    })
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
                 }
-                Hairline()
-                HStack {
-                    Text(Copy.zh ? "備註" : "Note").foregroundStyle(Ink.foreground)
-                    TextField("", text: $note, prompt: Text(Copy.zh ? "可留空" : "Optional").foregroundStyle(Ink.faint))
-                        .multilineTextAlignment(.trailing)
-                        .foregroundStyle(Ink.foreground)
+            }
+            if kind == "expense" || !note.isEmpty || extra == "note" {
+                extraBar
+            }
+            if extra == "note" {
+                TextField(Copy.zh ? "備註" : "Note", text: $note)
+                    .padding(16)
+                    .background(Ink.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .padding(.horizontal, 16)
+            }
+            if extra == "trip" {
+                Menu {
+                    Button(Copy.zh ? "不連結" : "No trip") { tripId = "" }
+                    ForEach(book.trips) { trip in
+                        Button(Copy.name(trip.name, trip.nameZh)) { tripId = trip.id }
+                    }
+                } label: {
+                    HStack {
+                        Text(Copy.zh ? "旅程" : "Trip")
+                        Spacer()
+                        Text(book.trips.first { $0.id == tripId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "選擇" : "Choose")).foregroundStyle(Ink.accent)
+                    }
+                    .padding(16)
+                    .background(Ink.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 .padding(.horizontal, 16)
-                .frame(minHeight: 48)
             }
-            if kind != "transfer" {
-                CategoryGrid(kind: kind, selected: $categoryId)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 8)
+            if adhoc {
+                Text(Copy.zh ? "呢筆會計入一次性開支。" : "This will be marked as a one-off.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 20)
             }
         }
+    }
+
+    private var extraBar: some View {
+        HStack {
+            extraButton("text.bubble", Copy.zh ? "備註" : "Note", extra == "note" || !note.isEmpty) { extra = extra == "note" ? "" : "note" }
+            if kind == "expense" {
+                extraButton("airplane", book.trips.first { $0.id == tripId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "旅程" : "Trip"), !tripId.isEmpty || extra == "trip") { extra = extra == "trip" ? "" : "trip" }
+                extraButton("sparkles", Copy.zh ? "一次性" : "One-off", adhoc) { adhoc.toggle() }
+            }
+        }
+        .padding(.vertical, 8)
+    }
+    private func extraButton(_ icon: String, _ title: String, _ on: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: icon).font(.system(size: 18))
+                Text(title).font(.system(size: 11)).lineLimit(1)
+            }
+            .foregroundStyle(on ? Ink.accent : Ink.muted)
+            .frame(maxWidth: .infinity)
+            .frame(height: 52)
+        }
+        .buttonStyle(PressStyle())
+    }
+    private var categoryPage: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button(Copy.zh ? "完成" : "Done") { picking = nil }.foregroundStyle(Ink.accent)
+                Spacer()
+                Text(Copy.zh ? "分類" : "Category").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Color.clear.frame(width: 44)
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            ScrollView {
+                CategoryGrid(kind: kind == "income" ? "income" : "expense", selected: $categoryId)
+                    .padding(.horizontal, 12)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Ink.background)
     }
 
     private func line(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
@@ -411,8 +484,13 @@ struct AddSheet: View {
         return filtered.isEmpty ? all : filtered
     }
     private func save() {
-        book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note)
+        book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note, tripId: resolvedTrip, adhoc: adhoc)
         dismiss()
+    }
+    private var resolvedTrip: String {
+        if !tripId.isEmpty { return tripId }
+        guard kind == "expense" else { return "" }
+        return book.trips.first { $0.start <= day && day <= $0.end }?.id ?? ""
     }
     private static let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP", "TWD", "SGD", "AUD", "CAD"]
 }

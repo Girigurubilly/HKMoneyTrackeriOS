@@ -132,11 +132,21 @@ final class Book: ObservableObject {
         }
     }
 
-    func rawRows(_ key: String) -> [[String: Any]] { snapshot[key] as? [[String: Any]] ?? [] }
+    func rawRows(_ key: String) -> [[String: Any]] {
+        if key == "mortgage", let one = snapshot[key] as? [String: Any], !(snapshot[key] is [[String: Any]]) {
+            return [one]
+        }
+        return snapshot[key] as? [[String: Any]] ?? []
+    }
 
     func saveRow(_ key: String, _ row: [String: Any]) {
         let id = str(row["id"])
         guard !id.isEmpty else { return }
+        if key == "mortgage", snapshot[key] != nil, !(snapshot[key] is [[String: Any]]) {
+            snapshot[key] = row
+            persist()
+            return
+        }
         var rows = rawRows(key)
         if let index = rows.firstIndex(where: { str($0["id"]) == id || (key == "fxRates" && str($0["currency"]) == str(row["currency"])) }) {
             var merged = rows[index]
@@ -239,6 +249,13 @@ final class Book: ObservableObject {
     }
 
     func categoryIcon(_ id: String) -> String { str(catRaw[id]?["icon"]) }
+    func tripId(of txId: String) -> String { str(txnRaw[txId]?["tripId"]) }
+    func linkTrip(_ txId: String, _ trip: String) {
+        var raw = txnRaw[txId] ?? [:]
+        if trip.isEmpty { raw.removeValue(forKey: "tripId") } else { raw["tripId"] = trip }
+        txnRaw[txId] = raw
+        persist()
+    }
 
     func addAccount(name: String, type: String, currency: String, balance: Double) {
         let id = UUID().uuidString
@@ -312,13 +329,16 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String) {
+    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false) {
         let id = UUID().uuidString
         let ccy = accounts.first { $0.id == accountId }?.currency ?? "HKD"
         let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
         let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: label, payeeZh: label, note: note, amount: amount, planned: false)
         transactions.insert(tx, at: 0)
-        txnRaw[id] = ["createdAt": ISO8601DateFormatter().string(from: Date())]
+        var raw: [String: Any] = ["createdAt": ISO8601DateFormatter().string(from: Date())]
+        if !tripId.isEmpty { raw["tripId"] = tripId }
+        if adhoc { raw["adhoc"] = true }
+        txnRaw[id] = raw
         apply(tx, sign: 1)
         persist()
     }

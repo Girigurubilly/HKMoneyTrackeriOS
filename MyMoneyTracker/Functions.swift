@@ -256,6 +256,119 @@ struct RegularsBoard: View {
     }
 }
 
+struct AdhocBoard: View {
+    @EnvironmentObject private var book: Book
+    @State private var editing: RowPick? = nil
+    @State private var creating = false
+    var body: some View {
+        let today = TodayPage.dayKey(Date())
+        let month = String(today.prefix(7))
+        let rows = book.rawRows("adhocBudgets")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Spacer()
+                Button(Copy.zh ? "新增" : "Add") { creating = true }.foregroundStyle(Ink.accent).fontWeight(.semibold)
+            }
+            .padding(.horizontal, 20)
+            bucket(Copy.zh ? "本月" : "This month", rows.filter { when($0).hasPrefix(month) && $0["paidOn"] == nil })
+            bucket(Copy.zh ? "之後" : "Later", rows.filter { when($0) > month + "-31" && $0["paidOn"] == nil })
+            bucket(Copy.zh ? "已處理" : "Done", rows.filter { $0["paidOn"] != nil || when($0) < month + "-01" })
+        }
+        .sheet(isPresented: $creating) { RecordEdit(storeKey: "adhocBudgets", rowId: nil) }
+        .sheet(item: $editing) { pick in RecordEdit(storeKey: "adhocBudgets", rowId: pick.id) }
+    }
+    private func bucket(_ title: String, _ rows: [[String: Any]]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            Card {
+                if rows.isEmpty { Text(Copy.zh ? "未有" : "None").foregroundStyle(Ink.muted).padding(16) }
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Hairline() }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button { editing = RowPick(id: text(row["id"])) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Copy.name(text(row["label"]), text(row["labelZh"]))).foregroundStyle(Ink.foreground)
+                                    Text(when(row)).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                                }
+                                Spacer()
+                                Text(Copy.money(num(row["amount"]), text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]))).fontWeight(.semibold).monospacedDigit()
+                            }
+                        }
+                        .buttonStyle(PressStyle())
+                        if row["paidOn"] == nil {
+                            Button(Copy.zh ? "入帳" : "Post") { post(row) }
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Ink.accent)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+    }
+    private func post(_ row: [String: Any]) {
+        let account = text(row["accountId"]).isEmpty ? (book.accounts.first { !$0.hidden && $0.type != "miles" }?.id ?? "") : text(row["accountId"])
+        book.addTransaction(type: "expense", amount: num(row["amount"]), accountId: account, toAccountId: "", categoryId: text(row["categoryId"]), date: when(row).count == 7 ? when(row) + "-01" : when(row), note: Copy.name(text(row["label"]), text(row["labelZh"])), tripId: text(row["tripId"]), adhoc: true)
+        var paid = row
+        paid["paidOn"] = TodayPage.dayKey(Date())
+        book.saveRow("adhocBudgets", paid)
+    }
+    private func when(_ row: [String: Any]) -> String {
+        let date = text(row["date"])
+        if !date.isEmpty { return date }
+        return text(row["month"])
+    }
+    private func text(_ value: Any?) -> String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }
+    private func num(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? Double(text(value)) ?? 0 }
+}
+
+struct WishlistBoard: View {
+    @EnvironmentObject private var book: Book
+    @State private var editing: RowPick? = nil
+    @State private var creating = false
+    var body: some View {
+        let rows = book.rawRows("wishlist")
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Spacer()
+                Button(Copy.zh ? "新增" : "Add") { creating = true }.foregroundStyle(Ink.accent).fontWeight(.semibold)
+            }
+            .padding(.horizontal, 20)
+            Card {
+                if rows.isEmpty { Text(Copy.zh ? "未有想買" : "Nothing saved").foregroundStyle(Ink.muted).padding(16) }
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Hairline() }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Button { editing = RowPick(id: text(row["id"])) } label: {
+                            HStack {
+                                Text(text(row["name"]).isEmpty ? text(row["label"]) : text(row["name"])).foregroundStyle(Ink.foreground)
+                                Spacer()
+                                Text(Copy.money(num(row["price"]), text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]))).fontWeight(.semibold).monospacedDigit()
+                            }
+                        }
+                        .buttonStyle(PressStyle())
+                        Button(Copy.zh ? "轉做一次性" : "Make one-off") {
+                            let id = UUID().uuidString
+                            book.saveRow("adhocBudgets", ["id": id, "label": text(row["name"]), "labelZh": text(row["name"]), "amount": num(row["price"]), "currency": text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]), "month": String(TodayPage.dayKey(Date()).prefix(7))])
+                            book.deleteRow("wishlist", text(row["id"]))
+                        }
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Ink.accent)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                }
+            }
+        }
+        .sheet(isPresented: $creating) { RecordEdit(storeKey: "wishlist", rowId: nil) }
+        .sheet(item: $editing) { pick in RecordEdit(storeKey: "wishlist", rowId: pick.id) }
+    }
+    private func text(_ value: Any?) -> String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }
+    private func num(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? Double(text(value)) ?? 0 }
+}
+
 struct RowPick: Identifiable { var id: String }
 
 struct RecordEdit: View {
