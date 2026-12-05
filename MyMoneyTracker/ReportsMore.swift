@@ -144,6 +144,7 @@ struct ReportDetail: View {
                 dashRow(Copy.zh ? "本月收入" : "Income this month", Copy.money(income, "HKD"))
                 dashRow(Copy.zh ? "淨資產" : "Net worth", Copy.money(book.netWorth(), "HKD"))
                 dashRow(Copy.zh ? "本月儲蓄率" : "Saved this month", income > 0 ? String(format: "%.0f%%", save * 100) : "—")
+                dashRow(Copy.zh ? "可真正退休" : "Can truly retire", dashboardRetireLabel(book.earliestRetire()))
             }
             Card {
                 HStack {
@@ -175,6 +176,14 @@ struct ReportDetail: View {
     }
     private var mortgageOutstanding: Double {
         book.rawRows("mortgage").reduce(0) { $0 + (($1["outstanding"] as? NSNumber)?.doubleValue ?? 0) }
+    }
+    private func dashboardRetireLabel(_ r: EarliestRetire) -> String {
+        switch r.kind {
+        case .already: return Copy.zh ? "而家可以" : "Already"
+        case .found: return Copy.zh ? "\(Int(r.age ?? 0)) 歲" : "Age \(Int(r.age ?? 0))"
+        case .never: return Copy.zh ? "計劃內未夠" : "Not enough"
+        case .unknown: return Copy.zh ? "未設定" : "Not set"
+        }
     }
     private func dashRow(_ label: String, _ value: String) -> some View {
         HStack {
@@ -616,16 +625,30 @@ struct ReportDetail: View {
         let txs = book.transactions.map {
             (date: $0.date, type: $0.type, amount: $0.amount, currency: $0.currency, planned: $0.planned, categoryId: $0.categoryId)
         }
-        let catRows = ReportSeriesCalc.categoryCompare(
+        let projected = compareMode == "projected-year"
+        let proj: YearProjectionCompare? = {
+            guard projected else { return nil }
+            let result = book.yearlyProjection(year: year, today: today)
+            let posted = book.transactions.map {
+                (date: $0.date, type: $0.type, amount: $0.amount, currency: $0.currency, planned: $0.planned, categoryId: $0.categoryId, payee: $0.payee)
+            }
+            let cats = book.categories.map { (id: $0.id, name: $0.name, nameZh: $0.nameZh) }
+            return ReportSeriesCalc.yearProjectionCompare(
+                projection: result, year: year, lastYearPosted: posted, categories: cats
+            ) { book.toHKD($0, $1) }
+        }()
+        let catRows = projected ? [] : ReportSeriesCalc.categoryCompare(
             txs: txs, categories: book.categories,
             thisFrom: ranges.thisFrom, thisTo: ranges.thisTo,
             lastFrom: ranges.lastFrom, lastTo: ranges.lastTo,
             tab: compareTab
         ) { book.toHKD($0, $1) }
-        let thisTotal = compareTab == "income"
-            ? catRows.reduce(0) { $0 + $1.thisYear }
+        let thisTotal = projected
+            ? (compareTab == "income" ? (proj?.thisIncome ?? 0) : (proj?.thisExpense ?? 0))
             : catRows.reduce(0) { $0 + $1.thisYear }
-        let lastTotal = catRows.reduce(0) { $0 + $1.lastYear }
+        let lastTotal = projected
+            ? (compareTab == "income" ? (proj?.lastIncome ?? 0) : (proj?.lastExpense ?? 0))
+            : catRows.reduce(0) { $0 + $1.lastYear }
         let yoy: Double? = lastTotal > 0 ? (thisTotal - lastTotal) / lastTotal : nil
         let months = series.map { ("\($0.month)", compareTab == "income" ? $0.lastInc : $0.lastExp, compareTab == "income" ? $0.thisInc : $0.thisExp) }
         return VStack(spacing: 12) {
@@ -691,21 +714,39 @@ struct ReportDetail: View {
             }
             Card { CompareBars(rows: months).frame(height: 180).padding(16) }
             Card {
-                Text(Copy.zh ? "分類對比" : "Category compare")
+                Text(projected
+                     ? (Copy.zh ? "推算對比（薪金／其他／利息／開支／儲蓄）" : "Projection compare (salary / other / interest / spend / saving)")
+                     : (Copy.zh ? "分類對比" : "Category compare"))
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
                     .padding(.horizontal, 16).padding(.top, 12)
-                ForEach(Array(catRows.prefix(10).enumerated()), id: \.offset) { i, row in
-                    Hairline()
-                    HStack {
-                        Text(row.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        Text(Copy.money(row.lastYear, "HKD")).frame(width: 72, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
-                        Text(Copy.money(row.thisYear, "HKD")).frame(width: 72, alignment: .trailing).monospacedDigit()
-                        Text(deltaLabel(row.pct))
-                            .frame(width: 48, alignment: .trailing)
-                            .font(.system(size: 12))
-                            .foregroundStyle((row.pct ?? 0) > 0 ? Ink.expense : Ink.income)
+                if projected, let proj {
+                    ForEach(Array(proj.rows.enumerated()), id: \.element.id) { i, row in
+                        Hairline()
+                        HStack {
+                            Text(Copy.name(row.name, row.nameZh)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(Copy.money(row.lastYear, "HKD")).frame(width: 72, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
+                            Text(Copy.money(row.thisYear, "HKD")).frame(width: 72, alignment: .trailing).monospacedDigit()
+                            Text(deltaLabel(row.pct))
+                                .frame(width: 48, alignment: .trailing)
+                                .font(.system(size: 12))
+                                .foregroundStyle((row.pct ?? 0) > 0 ? Ink.expense : Ink.income)
+                        }
+                        .font(.system(size: 13)).padding(.horizontal, 16).frame(minHeight: 40)
                     }
-                    .font(.system(size: 13)).padding(.horizontal, 16).frame(minHeight: 40)
+                } else {
+                    ForEach(Array(catRows.prefix(10).enumerated()), id: \.offset) { i, row in
+                        Hairline()
+                        HStack {
+                            Text(row.name).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            Text(Copy.money(row.lastYear, "HKD")).frame(width: 72, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
+                            Text(Copy.money(row.thisYear, "HKD")).frame(width: 72, alignment: .trailing).monospacedDigit()
+                            Text(deltaLabel(row.pct))
+                                .frame(width: 48, alignment: .trailing)
+                                .font(.system(size: 12))
+                                .foregroundStyle((row.pct ?? 0) > 0 ? Ink.expense : Ink.income)
+                        }
+                        .font(.system(size: 13)).padding(.horizontal, 16).frame(minHeight: 40)
+                    }
                 }
             }
             Card {
@@ -763,13 +804,10 @@ struct ReportDetail: View {
         }
     }
     private var living: some View {
+        let today = TodayPage.dayKey(Date())
         let row = book.rawRows("mortgage").first
-        let owed = (row?["outstanding"] as? NSNumber)?.doubleValue ?? 0
-        let original = (row?["original"] as? NSNumber)?.doubleValue ?? 0
-        let rate = (row?["rate"] as? NSNumber)?.doubleValue ?? 0
-        let pay = (row?["paymentOverride"] as? NSNumber)?.doubleValue ?? 0
-        let paid = original > 0 ? min(1, max(0, (original - owed) / original)) : 0
-        let mode = (row?["livingMode"] as? String) ?? "own-mortgage"
+        let m = MortgageCalc.parse(row)
+        let mode = m?.livingMode ?? "own-mortgage"
         let modeLabel: String = {
             switch mode {
             case "own-outright": return Copy.zh ? "已供完" : "Owned outright"
@@ -778,33 +816,112 @@ struct ReportDetail: View {
             default: return Copy.zh ? "自住有按揭" : "Owned with a mortgage"
             }
         }()
+        let housingIds = Set(book.categories.filter {
+            let n = ($0.name + " " + $0.nameZh).lowercased()
+            return n.contains("住") || n.contains("按揭") || n.contains("房租") || n.contains("housing") || n.contains("mortgage") || n.contains("rent") || $0.id.contains("hous") || $0.id.contains("mort")
+        }.flatMap { cat in [cat.id] + book.categories.filter { $0.parentId == cat.id }.map(\.id) })
+        let monthKey = String(today.prefix(7))
+        let monthCost = book.transactions.filter {
+            !$0.planned && $0.type == "expense" && $0.date.hasPrefix(monthKey) && housingIds.contains($0.categoryId)
+        }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let property = m.flatMap { snap in
+            book.accounts.first { $0.id == snap.propertyAccountId || $0.type == "property" || $0.group == "housing" }
+        }
+        let left = m.map { MortgageCalc.remainingFromStart($0, today: today) }
+        let rate = m.map { MortgageCalc.annualRateNormalized($0) } ?? 0
+        let pmt = m.map { MortgageCalc.installmentOf($0) } ?? 0
+        let interestLeft = m.map { MortgageCalc.remainingInterest(principal: $0.outstanding, annualRate: MortgageCalc.annualRateNormalized($0), months: left?.remainingMonths ?? $0.remainingMonths) } ?? 0
+        let end = m.map { MortgageCalc.endDateFromRemaining(fromIso: today, remainingMonths: left?.remainingMonths ?? $0.remainingMonths, paymentDay: $0.paymentDay) } ?? ""
+        let paidPct = m.map { $0.startDate.isEmpty ? MortgageCalc.loanPrincipalProgress($0) : MortgageCalc.loanTimeProgress($0, today: today) } ?? 0
+        let stress = m.map { MortgageCalc.stressRows($0) } ?? []
+        let proj = m.map { MortgageCalc.projection12($0, today: today) } ?? []
         return VStack(alignment: .leading, spacing: 12) {
             Card {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(modeLabel).font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.accent)
-                        Text(Copy.money(owed, "HKD")).font(.system(size: 28, weight: .semibold)).monospacedDigit()
-                        Text(Copy.zh ? "尚欠銀行" : "Still owed").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text(Copy.money(monthCost > 0 ? monthCost : pmt, "HKD")).font(.system(size: 28, weight: .semibold)).monospacedDigit()
+                        Text(Copy.zh ? "本月住屋成本" : "Housing cost this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
                     Spacer()
-                    ZStack {
-                        Ring(paid: paid, size: 64, stroke: 5, tone: paid < 0.3 ? Ink.watch : Ink.income)
-                        Text("\(Int((paid * 100).rounded()))%").font(.system(size: 11, weight: .semibold))
+                    if m != nil {
+                        ZStack {
+                            Ring(paid: paidPct, size: 64, stroke: 5, tone: paidPct < 0.3 ? Ink.watch : Ink.income)
+                            Text("\(Int((paidPct * 100).rounded()))%").font(.system(size: 11, weight: .semibold))
+                        }
                     }
                 }
                 .padding(16)
-                HStack(spacing: 8) {
-                    livingTile(Copy.zh ? "原額" : "Original", Copy.money(original, "HKD"))
-                    livingTile(Copy.zh ? "供款" : "Installment", pay > 0 ? Copy.money(pay, "HKD") : "—")
+                if m != nil {
+                    HStack(spacing: 8) {
+                        livingTile(Copy.zh ? "物業估值" : "Property value", property.map { Copy.money(book.toHKD($0.balance, $0.currency), "HKD") } ?? "—")
+                        livingTile(Copy.zh ? "尚欠銀行" : "Owed to bank", Copy.money(m?.outstanding ?? 0, "HKD"))
+                    }
+                    .padding(.horizontal, 16)
+                    HStack(spacing: 8) {
+                        livingTile(Copy.zh ? "供款" : "Installment", Copy.money(pmt, "HKD"))
+                        livingTile(Copy.zh ? "利率" : "Rate", m.map { MortgageCalc.rateLine($0) } ?? "—")
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 12)
+                } else {
+                    Text(Copy.zh ? "未設定住屋／按揭。可新增按揭資料。" : "No housing / mortgage set. Add mortgage details.")
+                        .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(16)
                 }
-                .padding(.horizontal, 16)
-                HStack {
-                    Text(Copy.zh ? "利率" : "Rate").foregroundStyle(Ink.muted)
-                    Spacer()
-                    Text(rate > 0 ? String(format: "%.2f%%", rate * (rate < 1 ? 100 : 1)) : "—").fontWeight(.semibold).monospacedDigit()
-                }
-                .padding(16)
             }
+
+            if let m {
+                Text(Copy.zh ? "按揭" : "Mortgage").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                Card {
+                    kv(Copy.zh ? "連結物業" : "Linked property", property.map { Copy.name($0.name, $0.nameZh) } ?? "—")
+                    Hairline()
+                    kv(Copy.zh ? "原本貸款" : "Original loan", Copy.money(m.original > 0 ? m.original : m.outstanding, "HKD"))
+                    Hairline()
+                    kv(Copy.zh ? "貸款開始" : "Loan start", m.startDate.isEmpty ? "—" : m.startDate)
+                    Hairline()
+                    kv(Copy.zh ? "尚欠" : "Outstanding", Copy.money(m.outstanding, "HKD"))
+                    Hairline()
+                    kv(Copy.zh ? "預計供完" : "Mortgage end", end.isEmpty ? "—" : end)
+                    Hairline()
+                    kv(Copy.zh ? "剩餘年期" : "Years left", left.map { String($0.remainingYears) } ?? "—")
+                    Hairline()
+                    kv(Copy.zh ? "剩餘期數" : "Payments left", left.map { String($0.paymentsLeft) } ?? "—")
+                    Hairline()
+                    kv(Copy.zh ? "剩餘利息" : "Remaining interest", Copy.money(interestLeft, "HKD"), last: true)
+                }
+
+                Text(Copy.zh ? "加息壓力" : "Rate stress").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                Card {
+                    ForEach(Array(stress.enumerated()), id: \.offset) { i, s in
+                        if i > 0 { Hairline() }
+                        HStack {
+                            Text(s.shock == 0 ? (Copy.zh ? "而家" : "Now") : String(format: "+%.2f%%", s.shock * 100))
+                                .foregroundStyle(Ink.muted)
+                            Spacer()
+                            Text(Copy.money(s.payment, "HKD")).monospacedDigit()
+                            Text((s.delta >= 0 ? "+" : "−") + Copy.money(abs(s.delta), "HKD"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(s.delta > 0 ? Ink.expense : Ink.income)
+                                .frame(width: 72, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 40)
+                    }
+                }
+
+                Text(Copy.zh ? "未來 12 期" : "Next 12 payments").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                Card {
+                    ForEach(Array(proj.enumerated()), id: \.offset) { i, row in
+                        if i > 0 { Hairline() }
+                        HStack {
+                            Text(row.month).frame(width: 64, alignment: .leading).foregroundStyle(Ink.muted)
+                            Text(Copy.money(row.principal, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).monospacedDigit()
+                            Text(Copy.money(row.interest, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.expense).monospacedDigit()
+                            Text(Copy.money(row.balance, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).font(.system(size: 12)).monospacedDigit()
+                        }
+                        .font(.system(size: 13)).padding(.horizontal, 12).frame(minHeight: 36)
+                    }
+                }
+            }
+
             Button(Copy.zh ? "更新按揭" : "Update mortgage") { editMortgage = true }
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.white)
@@ -827,6 +944,16 @@ struct ReportDetail: View {
         .padding(10)
         .background(Ink.background)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+    private func kv(_ title: String, _ value: String, last: Bool = false) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Ink.muted)
+            Spacer()
+            Text(value).fontWeight(.semibold).monospacedDigit()
+        }
+        .font(.system(size: 14))
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
     }
     private func summaryList(_ heading: String, _ key: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {

@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct HoldingsPageView: View {
     @EnvironmentObject private var book: Book
@@ -11,6 +12,8 @@ struct HoldingsPageView: View {
     @State private var price = ""
     @State private var cost = ""
     @State private var currency = "HKD"
+    @State private var importingCSV = false
+    @State private var importMessage = ""
 
     private var rows: [HoldingRow] { HoldingsCalc.parse(book.rawRows("holdings")) }
 
@@ -37,6 +40,10 @@ struct HoldingsPageView: View {
                 .padding(16)
             }
             HStack {
+                Button { importingCSV = true } label: {
+                    Label(Copy.zh ? "匯入 CSV" : "Import CSV", systemImage: "square.and.arrow.down")
+                }
+                .foregroundStyle(Ink.accent)
                 Spacer()
                 Button { creating = true } label: {
                     Label(Copy.zh ? "新增" : "Add", systemImage: "plus")
@@ -44,6 +51,9 @@ struct HoldingsPageView: View {
                 .foregroundStyle(Ink.accent)
             }
             .padding(.horizontal, 16)
+            if !importMessage.isEmpty {
+                Text(importMessage).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            }
             if rows.isEmpty {
                 Card {
                     Text(Copy.noHoldings).foregroundStyle(Ink.muted).padding(16)
@@ -83,6 +93,45 @@ struct HoldingsPageView: View {
         }
         .sheet(isPresented: $creating) { editor(nil) }
         .sheet(item: $editing) { row in editor(row) }
+        .fileImporter(isPresented: $importingCSV, allowedContentTypes: [.commaSeparatedText, .plainText, .data, .text], allowsMultipleSelection: false) { result in
+            switch result {
+            case .success(let urls):
+                guard let url = urls.first else { return }
+                let access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                do {
+                    let text = try String(contentsOf: url, encoding: .utf8)
+                    let parsed = HoldingsCalc.parseHoldingsFile(text)
+                    guard !parsed.rows.isEmpty else {
+                        importMessage = Copy.zh ? "檔案冇持倉列（支援 AAStocks / IBKR CSV）。" : "No holdings rows found (AAStocks / IBKR CSV)."
+                        return
+                    }
+                    var existing = book.rawRows("holdings")
+                    for row in parsed.rows {
+                        let id = UUID().uuidString
+                        existing.append([
+                            "id": id,
+                            "symbol": row.symbol,
+                            "name": row.name,
+                            "market": row.market,
+                            "source": row.source,
+                            "quantity": row.quantity,
+                            "currency": row.currency,
+                            "lastPrice": row.lastPrice,
+                            "avgCost": row.avgCost,
+                        ] as [String: Any])
+                    }
+                    book.replaceRawRows("holdings", existing)
+                    importMessage = Copy.zh
+                        ? "已匯入 \(parsed.rows.count) 筆（\(parsed.source)）。唔會連 GitHub 攞報價。"
+                        : "Imported \(parsed.rows.count) rows (\(parsed.source)). No quote fetch from GitHub."
+                } catch {
+                    importMessage = Copy.zh ? "讀唔到檔案。" : "Could not read that file."
+                }
+            case .failure:
+                importMessage = Copy.zh ? "取消匯入。" : "Import cancelled."
+            }
+        }
     }
 
     private func editor(_ existing: HoldingRow?) -> some View {

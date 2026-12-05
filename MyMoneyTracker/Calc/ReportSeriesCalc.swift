@@ -167,3 +167,78 @@ enum ReportSeriesCalc {
         .sorted { $0.2 > $1.2 }
     }
 }
+
+struct ProjectionCompareRow: Equatable, Identifiable {
+    var id: String
+    var name: String
+    var nameZh: String
+    var thisYear: Double
+    var lastYear: Double
+    var delta: Double { thisYear - lastYear }
+    var pct: Double? { lastYear > 0 ? delta / lastYear : (thisYear > 0 ? nil : 0) }
+}
+
+struct YearProjectionCompare: Equatable {
+    var year: Int
+    var lastYear: Int
+    var thisIncome: Double
+    var thisExpense: Double
+    var thisSaving: Double
+    var lastIncome: Double
+    var lastExpense: Double
+    var lastSaving: Double
+    var rows: [ProjectionCompareRow]
+}
+
+extension ReportSeriesCalc {
+    /// Port of web `yearProjectionCompare`: this year from YearlyProjectionCalc, last year from ledger actuals.
+    static func yearProjectionCompare(
+        projection: YearlyProjectionResult,
+        year: Int,
+        lastYearPosted: [(date: String, type: String, amount: Double, currency: String, planned: Bool, categoryId: String, payee: String)],
+        categories: [(id: String, name: String, nameZh: String)],
+        toHKD: (Double, String) -> Double
+    ) -> YearProjectionCompare {
+        let lastPrefix = String(year - 1)
+        var lastSalary = 0.0, lastOther = 0.0, lastInterest = 0.0, lastExpense = 0.0
+        for tx in lastYearPosted where !tx.planned && tx.date.hasPrefix(lastPrefix) {
+            let hkd = abs(toHKD(tx.amount, tx.currency))
+            if tx.type == "expense" { lastExpense += hkd; continue }
+            guard tx.type == "income" else { continue }
+            let cat = categories.first { $0.id == tx.categoryId }
+            let catName = "\(cat?.name ?? "") \(cat?.nameZh ?? "")"
+            if YearlyProjectionCalc.isDepositInterest(payee: tx.payee, categoryId: tx.categoryId, categoryName: catName) {
+                lastInterest += hkd
+            } else if YearlyProjectionCalc.isSalaryCategory(id: tx.categoryId, name: cat?.name ?? "", nameZh: cat?.nameZh ?? "") {
+                lastSalary += hkd
+            } else {
+                lastOther += hkd
+            }
+        }
+        let thisSalary = projection.rows.reduce(0) { $0 + $1.salary }
+        let thisOther = projection.rows.reduce(0) { $0 + $1.other }
+        let thisDepInt = projection.rows.reduce(0) { $0 + $1.depInt }
+        let lastIncome = lastSalary + lastOther + lastInterest
+        func row(_ id: String, _ en: String, _ zh: String, _ thisY: Double, _ lastY: Double) -> ProjectionCompareRow {
+            ProjectionCompareRow(id: id, name: en, nameZh: zh, thisYear: thisY, lastYear: lastY)
+        }
+        let rows = [
+            row("salary", "Salary", "薪金", thisSalary, lastSalary),
+            row("other", "Other income", "其他收入", thisOther, lastOther),
+            row("dep-int", "Deposit interest", "存款利息", thisDepInt, lastInterest),
+            row("expense", "Expected expense", "預期開支", projection.yearExpense, lastExpense),
+            row("saving", "Saving", "儲蓄", projection.yearSaving, lastIncome - lastExpense),
+        ]
+        return YearProjectionCompare(
+            year: year,
+            lastYear: year - 1,
+            thisIncome: projection.yearIncome,
+            thisExpense: projection.yearExpense,
+            thisSaving: projection.yearSaving,
+            lastIncome: lastIncome,
+            lastExpense: lastExpense,
+            lastSaving: lastIncome - lastExpense,
+            rows: rows
+        )
+    }
+}

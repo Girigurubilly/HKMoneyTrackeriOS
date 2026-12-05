@@ -34,6 +34,12 @@ struct AppShell: View {
         .onChange(of: book.pendingAdd) { _ in
             if book.pendingAdd != nil { adding = true }
         }
+        .sheet(isPresented: Binding(
+            get: { book.pendingTripEstimate != nil || book.pendingTripProposal != nil || book.pendingTripLink != nil },
+            set: { if !$0 { book.pendingTripEstimate = nil; book.pendingTripProposal = nil; book.pendingTripLink = nil } }
+        )) {
+            TripPlannerInboxSheet()
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .background { settings.lockNow() }
         }

@@ -76,14 +76,16 @@ struct TravelHubView: View {
                 ForEach(groups.past) { trip in tripCard(trip, today: today) }
             }
 
-            Text(Copy.zh
-                 ? "TripPlanner 提案／雜湊交接：暫未做原生路徑，之後會用 App 連結接收，唔會開網頁。"
-                 : "TripPlanner proposal/hash handoff: native path still to follow (app link, no webview).")
-                .font(.system(size: 11)).foregroundStyle(Ink.faint)
-                .padding(.horizontal, 20).padding(.top, 8)
+            TripPlannerHandoffCard()
         }
         .sheet(isPresented: $showEditor) {
             TripEditorView(tripId: editId)
+        }
+        .sheet(isPresented: Binding(
+            get: { book.pendingTripEstimate != nil || book.pendingTripProposal != nil || book.pendingTripLink != nil },
+            set: { if !$0 { book.pendingTripEstimate = nil; book.pendingTripProposal = nil; book.pendingTripLink = nil } }
+        )) {
+            TripPlannerInboxSheet()
         }
         .sheet(isPresented: $showBudgetEditor) {
             NavigationStack {
@@ -531,3 +533,144 @@ struct TripEditorView: View {
     }
 }
 
+
+
+struct TripPlannerHandoffCard: View {
+    @EnvironmentObject private var book: Book
+    @State private var paste = ""
+    @State private var message = ""
+
+    var body: some View {
+        let _ = book.localeTick
+        Card {
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Copy.zh ? "TripPlanner 交接" : "TripPlanner handoff")
+                    .font(.system(size: 13, weight: .semibold))
+                Text(Copy.zh
+                     ? "用 App 連結（mymoneytracker:// 或 MoneyTracker 網址嘅 #estimate= / #proposal= / #link=）接收。唔會喺 App 入面開網頁。"
+                     : "Receive via app link (mymoneytracker:// or a MoneyTracker URL with #estimate= / #proposal= / #link=). The app does not open a webview.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                TextField(Copy.zh ? "貼上連結或 token" : "Paste link or token", text: $paste)
+                    .textInputAutocapitalization(.never)
+                    .font(.system(size: 13))
+                HStack {
+                    Button(Copy.zh ? "套用" : "Apply") {
+                        book.applyTripPaste(paste)
+                        if book.pendingTripEstimate == nil && book.pendingTripProposal == nil && book.pendingTripLink == nil {
+                            message = Copy.zh ? "讀唔到呢個 token。" : "Could not read that token."
+                        } else {
+                            message = ""
+                            paste = ""
+                        }
+                    }
+                    .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
+                    Spacer()
+                    if let url = URL(string: TripLinkParse.plannerURL) {
+                        Link(Copy.zh ? "喺 Safari 開 TripPlanner" : "Open TripPlanner in Safari", destination: url)
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                }
+                if !message.isEmpty {
+                    Text(message).font(.system(size: 12)).foregroundStyle(Ink.expense)
+                }
+            }
+            .padding(16)
+        }
+    }
+}
+
+struct TripPlannerInboxSheet: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedTripId = ""
+    @State private var setBudget = true
+    @State private var accountId = ""
+
+    var body: some View {
+        let _ = book.localeTick
+        NavigationStack {
+            Form {
+                if let estimate = book.pendingTripEstimate {
+                    let sum = TripLinkParse.estimateInHKD(estimate) { book.toHKD($0, $1) }
+                    Section(Copy.zh ? "行程預計" : "Trip estimate") {
+                        Text(estimate.trip.isEmpty ? (Copy.zh ? "未命名旅程" : "Untitled trip") : estimate.trip)
+                        Text(Copy.money(sum.total, "HKD") + " · \(estimate.count > 0 ? estimate.count : estimate.lines.count) " + (Copy.zh ? "項" : "items"))
+                            .font(.headline).monospacedDigit()
+                        if !sum.unknown.isEmpty {
+                            Text((Copy.zh ? "未支援貨幣：" : "Unsupported currencies: ") + sum.unknown.joined(separator: ", "))
+                                .foregroundStyle(.secondary)
+                        }
+                        Picker(Copy.zh ? "套用到旅程" : "Apply to trip", selection: $selectedTripId) {
+                            Text(Copy.zh ? "自動配對" : "Auto-match").tag("")
+                            ForEach(book.trips.filter { $0.status != "cancelled" }) { trip in
+                                Text(Copy.name(trip.name, trip.nameZh)).tag(trip.id)
+                            }
+                        }
+                        Toggle(Copy.zh ? "同時設為現金預算" : "Also set cash budget", isOn: $setBudget)
+                        Button(Copy.zh ? "儲存預計" : "Save estimate") {
+                            book.applyTripEstimate(estimate, setBudget: setBudget, tripId: selectedTripId.isEmpty ? nil : selectedTripId)
+                            dismiss()
+                        }
+                    }
+                }
+                if let proposal = book.pendingTripProposal {
+                    Section(Copy.zh ? "記帳提案（\(proposal.items.count)）" : "Spend proposal (\(proposal.items.count))") {
+                        Text(proposal.trip)
+                        ForEach(Array(proposal.items.enumerated()), id: \.offset) { _, item in
+                            HStack {
+                                VStack(alignment: .leading) {
+                                    Text(item.label)
+                                    Text(item.date).font(.caption).foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Text(Copy.money(item.amount, item.currency)).monospacedDigit()
+                            }
+                        }
+                        Picker(Copy.zh ? "旅程" : "Trip", selection: $selectedTripId) {
+                            ForEach(book.trips.filter { $0.status != "cancelled" }) { trip in
+                                Text(Copy.name(trip.name, trip.nameZh)).tag(trip.id)
+                            }
+                        }
+                        Picker(Copy.zh ? "帳戶" : "Account", selection: $accountId) {
+                            ForEach(book.accounts.filter { !$0.hidden && $0.currency != "MILES" }) { acc in
+                                Text(Copy.name(acc.name, acc.nameZh)).tag(acc.id)
+                            }
+                        }
+                        Button(Copy.zh ? "確認入帳／排程" : "Confirm post / schedule") {
+                            let trip = selectedTripId.isEmpty ? (book.trips.first?.id ?? "") : selectedTripId
+                            let account = accountId.isEmpty ? (book.accounts.first { !$0.hidden }?.id ?? "") : accountId
+                            guard !trip.isEmpty, !account.isEmpty else { return }
+                            book.applyTripProposal(proposal, tripId: trip, accountId: account)
+                            dismiss()
+                        }
+                    }
+                }
+                if let link = book.pendingTripLink {
+                    Section(Copy.zh ? "連結 TripPlanner 行程" : "Link TripPlanner book") {
+                        Text(link.title.isEmpty ? link.bookId : link.title)
+                        Text("tripId: \(link.tripId)")
+                        Button(Copy.zh ? "儲存連結" : "Save link") {
+                            book.applyTripLink(link)
+                            dismiss()
+                        }
+                    }
+                }
+            }
+            .navigationTitle(Copy.zh ? "TripPlanner" : "TripPlanner")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(Copy.zh ? "關閉" : "Close") {
+                        book.pendingTripEstimate = nil
+                        book.pendingTripProposal = nil
+                        book.pendingTripLink = nil
+                        dismiss()
+                    }
+                }
+            }
+            .onAppear {
+                if selectedTripId.isEmpty { selectedTripId = book.trips.first { $0.status != "cancelled" }?.id ?? "" }
+                if accountId.isEmpty { accountId = book.accounts.first { !$0.hidden && $0.currency != "MILES" }?.id ?? "" }
+            }
+        }
+    }
+}

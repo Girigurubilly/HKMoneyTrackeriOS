@@ -194,3 +194,62 @@ final class CalcLogicTests: XCTestCase {
         XCTAssertEqual(b.0, "2026-03-01")
         XCTAssertEqual(b.1, "2026-03-31")
     }
+
+    func testTripEstimateDecodeRoundTripShape() {
+        // {"v":1,"trip":"Tokyo","tripId":"t1","bookId":"b1","start":"2026-06-01","end":"2026-06-05","count":2,"guess":0,"lines":[{"category":"hotel","currency":"HKD","amount":1000},{"category":"meal","currency":"USD","amount":10}]}
+        let json = Data(#"{"v":1,"trip":"Tokyo","tripId":"t1","bookId":"b1","start":"2026-06-01","end":"2026-06-05","count":2,"guess":0,"lines":[{"category":"hotel","currency":"HKD","amount":1000},{"category":"meal","currency":"USD","amount":10}]}"#.utf8)
+        let b64 = json.base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .trimmingCharacters(in: CharacterSet(charactersIn: "="))
+        let est = TripLinkParse.decodeEstimate(b64)
+        XCTAssertEqual(est?.tripId, "t1")
+        XCTAssertEqual(est?.lines.count, 2)
+        let sum = TripLinkParse.estimateInHKD(est!) { amount, ccy in ccy == "USD" ? amount * 7.8 : amount }
+        XCTAssertEqual(sum.total, (1000 + 78).rounded())
+        XCTAssertNotNil(TripLinkParse.estimateFromHash("#estimate=\(b64)"))
+        XCTAssertNil(TripLinkParse.estimateFromHash("#proposal=abc"))
+    }
+
+    func testDepositSummarize() {
+        let deposits: [[String: Any]] = [
+            ["amount": 10000, "interest": 100, "currency": "HKD", "endDate": "2027-01-01"],
+            ["amount": 5000, "interest": 50, "currency": "HKD", "endDate": "2026-01-01"],
+        ]
+        let s = DepositInterestCalc.summarize(deposits: deposits, today: "2026-06-01") { $0 }
+        XCTAssertEqual(s.depHKD, 10000)
+        XCTAssertEqual(s.realizedHKD, 50)
+        XCTAssertEqual(s.unrealizedAfterYearHKD, 100)
+    }
+
+    func testHoldingsCSVDetectsHeader() {
+        let csv = "Symbol,Quantity,Price,Currency\nAAPL,10,100,USD\n0005,100,50,HKD\n"
+        let parsed = HoldingsCalc.parseHoldingsFile(csv)
+        XCTAssertEqual(parsed.rows.count, 2)
+        XCTAssertEqual(parsed.rows.first?.symbol, "AAPL")
+    }
+
+    func testMortgagePaymentPositive() {
+        let pay = MortgageCalc.monthlyPayment(principal: 1_000_000, annualRate: 0.03, months: 360)
+        XCTAssertGreaterThan(pay, 0)
+        XCTAssertLessThan(pay, 1_000_000)
+    }
+
+    func testYearProjectionCompareRows() {
+        let proj = YearlyProjectionResult(
+            rows: (0..<12).map { YearlyMonthRow(month0: $0, id: String(format: "2026-%02d", $0+1), salary: 100, other: 10, expense: 80, planExpense: 80, depInt: 5, income: 115, saving: 35, isCurrent: $0 == 0, fromLedger: false, otherLocked: true, incomeLocked: false) },
+            yearIncome: 115 * 12, yearExpense: 80 * 12, yearSaving: 35 * 12,
+            asOfIncome: 115, asOfExpense: 80, asOfSaving: 35
+        )
+        let posted: [(String, String, Double, String, Bool, String, String)] = [
+            ("2025-03-01", "income", 200, "HKD", false, "salary", "Pay"),
+            ("2025-03-02", "expense", 50, "HKD", false, "food", "Lunch"),
+        ]
+        let cmp = ReportSeriesCalc.yearProjectionCompare(
+            projection: proj, year: 2026, lastYearPosted: posted,
+            categories: [(id: "salary", name: "Salary", nameZh: "薪金")],
+            toHKD: { a, _ in a }
+        )
+        XCTAssertEqual(cmp.rows.first { $0.id == "salary" }?.thisYear, 1200)
+        XCTAssertEqual(cmp.lastExpense, 50)
+    }

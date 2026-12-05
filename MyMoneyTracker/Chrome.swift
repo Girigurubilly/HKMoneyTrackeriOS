@@ -314,6 +314,27 @@ struct AddSheet: View {
                 ComposerCategoryAmountRow(categoryId: categoryId, amount: $amount, currency: currency, active: amountField == "amount", onCategory: { pickCat = true }, onAmount: { amountField = "amount" })
             }
             ComposerDatePaidRow(day: $day, time: $time, paid: $paid, showTime: true)
+            if !book.recentPayees().isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(book.recentPayees(), id: \.self) { payee in
+                            Button {
+                                note = payee
+                                if extra.isEmpty { extra = "note" }
+                            } label: {
+                                Text(payee)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .padding(.horizontal, 10).frame(height: 28)
+                                    .background(note == payee ? Ink.accent.opacity(0.15) : Ink.elevated)
+                                    .foregroundStyle(Ink.foreground)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
             if doSplit {
                 HStack {
                     Text(Copy.zh ? "本金" : "Principal").foregroundStyle(Ink.muted)

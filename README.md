@@ -39,3 +39,6 @@ Shortcuts 可以用：
 
 ## Gap close (close-high-gaps)
 Native SwiftUI trip detail/hub, deeper cash flow & year-compare, yearly cell editor, retirement setup + year path. No WKWebView; Apple Pay / Octopus still out of scope.
+
+### Polish (later tip)
+TripPlanner native estimate/proposal/link handoff; projected-year uses YearlyProjectionCalc; deposits summary/promos/briefing; living mortgage stress + 12-mo path; holdings CSV import; recent-payee chips; mortgage splitWithId mates. AASA draft under `/workspace/moneytracker-aasa-notes` (not published).

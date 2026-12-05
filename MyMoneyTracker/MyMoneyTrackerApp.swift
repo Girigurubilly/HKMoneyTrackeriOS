@@ -21,7 +21,7 @@ struct MyMoneyTrackerApp: App {
                 .id(settings.paintTick)
                 .onOpenURL { url in
                     // Native URL handler for Wallet Shortcuts / Universal Links — does not open a webview.
-                    book.applyAddLink(url)
+                    book.applyOpenURL(url)
                 }
         }
     }

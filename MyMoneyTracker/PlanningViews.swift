@@ -264,50 +264,114 @@ private struct YearlyCellEditor: View {
 
 struct DepositsReportView: View {
     @EnvironmentObject private var book: Book
+    @State private var showBrief = false
+
     var body: some View {
         let _ = book.localeTick
         let rows = book.rawRows("deposits")
+        let promos = book.rawRows("promoSavings")
         let today = TodayPage.dayKey(Date())
         let year = Int(today.prefix(4)) ?? 2026
         let month0 = max(0, (Int(today.dropFirst(5).prefix(2)) ?? 1) - 1)
         let thisMonth = DepositInterestCalc.monthlyDepositInterest(deposits: rows, year: year, month0: month0) { book.toHKD($0, $1) }
-        let ladder = rows.compactMap { row -> (String, String, Double, Double)? in
-            let end = (row["endDate"] as? String) ?? (row["end"] as? String) ?? ""
-            guard !end.isEmpty else { return nil }
-            let name = Copy.name((row["bank"] as? String) ?? (row["name"] as? String) ?? "", (row["nameZh"] as? String) ?? "")
-            let principal = (row["principal"] as? NSNumber)?.doubleValue ?? (row["amount"] as? NSNumber)?.doubleValue ?? 0
-            let interest = (row["interest"] as? NSNumber)?.doubleValue ?? 0
-            let ccy = (row["currency"] as? String) ?? "HKD"
-            return (end, name.isEmpty ? end : name, book.toHKD(principal, ccy), book.toHKD(interest, ccy))
-        }.sorted { $0.0 < $1.0 }
+        let summary = DepositInterestCalc.summarize(deposits: rows, today: today) { book.toHKD($0, $1) }
+        let brief = DepositInterestCalc.buildBrief(deposits: rows, today: today) { book.toHKD($0, $1) }
+        let ladder = brief.rows
+        let promoTotal = promos.reduce(0.0) { sum, p in
+            sum + book.toHKD(((p["residualHkd"] as? NSNumber)?.doubleValue ?? (p["residual"] as? NSNumber)?.doubleValue ?? 0), (p["currency"] as? String) ?? "HKD")
+        }
         VStack(alignment: .leading, spacing: 12) {
             Card {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.zh ? "本月到期利息" : "Interest maturing this month")
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(Copy.zh ? "進行中定期" : "Active deposits")
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.accent)
+                    Text(Copy.money(summary.depHKD, "HKD")).font(.system(size: 28, weight: .semibold)).monospacedDigit()
+                    Text((Copy.zh ? "利息待收 " : "Interest to earn ") + Copy.money(summary.intHKD - summary.realizedHKD, "HKD"))
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Text(Copy.money(thisMonth, "HKD")).font(.system(size: 28, weight: .semibold)).monospacedDigit()
-                    Text(Copy.zh ? "利息只計入到期月份。" : "Interest is counted in the maturity month only.")
+                    HStack(spacing: 8) {
+                        tile(Copy.zh ? "已實現利息" : "Realized", Copy.money(summary.realizedHKD, "HKD"), Ink.income)
+                        tile(Copy.zh ? "今年未實現" : "Unrealized this year", Copy.money(summary.unrealizedThisYearHKD, "HKD"), Ink.foreground)
+                    }
+                    Text((Copy.zh ? "今年之後利息 " : "Interest after this year ") + Copy.money(summary.unrealizedAfterYearHKD, "HKD"))
+                        .font(.system(size: 11)).foregroundStyle(Ink.faint)
+                    Text((Copy.zh ? "本月到期利息 " : "Maturing this month ") + Copy.money(thisMonth, "HKD"))
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    if let w = brief.weightedRate {
+                        Text(String(format: (Copy.zh ? "加權年利率 %.2f%%" : "Weighted annual rate %.2f%%"), w))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    if !brief.nextMaturity.isEmpty {
+                        Text((Copy.zh ? "下一筆到期 " : "Next maturity ") + brief.nextMaturity)
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    Button(Copy.zh ? "到期簡報" : "Maturity briefing") { showBrief = true }
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.accent)
                 }
                 .padding(16)
             }
+
+            Text(Copy.zh ? "優惠／Marathon" : "Promos / Marathon")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            Card {
+                HStack {
+                    Text(Copy.zh ? "剩餘本金合計" : "Residual total")
+                    Spacer()
+                    Text(Copy.money(promoTotal, "HKD")).fontWeight(.semibold).monospacedDigit()
+                }
+                .padding(.horizontal, 16).padding(.top, 12)
+                if promos.isEmpty {
+                    Text(Copy.zh ? "未有優惠存款（可由網頁 JSON 匯入 promoSavings）" : "No promo savings (import promoSavings from web JSON)")
+                        .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(16)
+                } else {
+                    ForEach(Array(promos.enumerated()), id: \.offset) { i, p in
+                        Hairline()
+                        let title = Copy.name((p["name"] as? String) ?? "", (p["nameZh"] as? String) ?? "")
+                        let residual = (p["residualHkd"] as? NSNumber)?.doubleValue ?? 0
+                        let ccy = (p["currency"] as? String) ?? "HKD"
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(title.isEmpty ? ((p["id"] as? String) ?? "promo") : title)
+                                    .font(.system(size: 14, weight: .medium))
+                                Text(ccy).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                            }
+                            Spacer()
+                            Text(Copy.money(residual, ccy)).monospacedDigit()
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 48)
+                    }
+                }
+            }
+
             Text(Copy.zh ? "到期階梯" : "Maturity ladder")
                 .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
             Card {
-                ForEach(Array(ladder.enumerated()), id: \.offset) { i, row in
+                ForEach(Array(ladder.enumerated()), id: \.element.id) { i, row in
                     if i > 0 { Hairline() }
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(row.1).font(.system(size: 14, weight: .medium))
-                            Text(row.0).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            HStack(spacing: 6) {
+                                Text(row.bank.isEmpty ? row.id : row.bank).font(.system(size: 14, weight: .medium))
+                                Text(row.status == "matured" ? (Copy.zh ? "已到期" : "Matured") : (Copy.zh ? "進行中" : "Active"))
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(row.status == "matured" ? Ink.background : Color(red: 0.89, green: 0.97, blue: 0.91))
+                                    .foregroundStyle(row.status == "matured" ? Ink.muted : Ink.income)
+                                    .clipShape(Capsule())
+                            }
+                            Text([row.start, row.end].filter { !$0.isEmpty }.joined(separator: " → "))
+                                .font(.system(size: 12)).foregroundStyle(Ink.muted)
                         }
                         Spacer()
                         VStack(alignment: .trailing, spacing: 2) {
-                            Text(Copy.money(row.2, "HKD")).font(.system(size: 13)).monospacedDigit()
-                            Text((Copy.zh ? "利息 " : "Int ") + Copy.money(row.3, "HKD")).font(.system(size: 11)).foregroundStyle(Ink.income).monospacedDigit()
+                            Text(Copy.money(row.principalHkd, "HKD")).font(.system(size: 13)).monospacedDigit()
+                            Text((Copy.zh ? "利息 " : "Int ") + Copy.money(row.interestHkd, "HKD"))
+                                .font(.system(size: 11)).foregroundStyle(Ink.income).monospacedDigit()
+                            if let d = row.daysLeft, row.status == "active" {
+                                Text(Copy.zh ? "剩 \(d) 日" : "\(d)d left").font(.system(size: 10)).foregroundStyle(Ink.faint)
+                            }
                         }
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    .padding(.horizontal, 16).frame(minHeight: 56)
                 }
                 if ladder.isEmpty {
                     Text(Copy.zh ? "未有定期存款" : "No deposits").foregroundStyle(Ink.muted).padding(16)
@@ -315,6 +379,46 @@ struct DepositsReportView: View {
             }
             RecordBrowser(storeKey: "deposits")
         }
+        .sheet(isPresented: $showBrief) {
+            NavigationStack {
+                List {
+                    Section(Copy.zh ? "摘要" : "Summary") {
+                        Text((Copy.zh ? "進行中 " : "Active ") + "\(brief.activeCount)")
+                        Text((Copy.zh ? "已到期 " : "Matured ") + "\(brief.maturedCount)")
+                        Text((Copy.zh ? "本金 " : "Principal ") + Copy.money(brief.activePrincipalHkd, "HKD"))
+                        Text((Copy.zh ? "待收利息 " : "Interest to earn ") + Copy.money(brief.interestToEarnHkd, "HKD"))
+                        Text((Copy.zh ? "已實現 " : "Realized ") + Copy.money(brief.realizedInterestHkd, "HKD"))
+                        if let w = brief.weightedRate {
+                            Text(String(format: (Copy.zh ? "加權年利率 %.2f%%" : "Weighted rate %.2f%%"), w))
+                        }
+                    }
+                    Section(Copy.zh ? "明細" : "Detail") {
+                        ForEach(brief.rows) { row in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(row.bank.isEmpty ? row.id : row.bank).fontWeight(.semibold)
+                                Text("\(row.start) → \(row.end) · \(row.currency)")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                Text(Copy.money(row.principalHkd, "HKD") + " · +" + Copy.money(row.interestHkd, "HKD"))
+                                    .monospacedDigit()
+                            }
+                        }
+                    }
+                }
+                .navigationTitle(Copy.zh ? "到期簡報" : "Maturity briefing")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "完成" : "Done") { showBrief = false } } }
+            }
+        }
+    }
+
+    private func tile(_ title: String, _ value: String, _ color: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            Text(value).font(.system(size: 14, weight: .semibold)).foregroundStyle(color).monospacedDigit()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(Ink.background)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 

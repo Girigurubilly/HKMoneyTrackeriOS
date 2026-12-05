@@ -65,6 +65,10 @@ final class Book: ObservableObject {
 
     /// Pending Shortcuts / Universal Link draft for the add sheet (confirm before save).
     @Published var pendingAdd: AddDraft?
+    /// TripPlanner estimate / proposal / link handoff (native decode only).
+    @Published var pendingTripEstimate: TripEstimate?
+    @Published var pendingTripProposal: TripSpendProposal?
+    @Published var pendingTripLink: TripPlanLink?
 
     struct AddDraft: Equatable {
         var type: String = "expense"
@@ -107,6 +111,101 @@ final class Book: ObservableObject {
     func exportWebJSONData() throws -> Data {
         writeSnapshot()
         return try WebSnapshotIO.encode(snapshot)
+    }
+
+    func applyOpenURL(_ url: URL) {
+        if let trip = TripLinkParse.parseURL(url) {
+            pendingTripEstimate = trip.estimate
+            pendingTripProposal = trip.proposal
+            pendingTripLink = trip.link
+            return
+        }
+        applyAddLink(url)
+    }
+
+    func applyTripPaste(_ text: String) {
+        guard let trip = TripLinkParse.parsePasted(text) else { return }
+        pendingTripEstimate = trip.estimate
+        pendingTripProposal = trip.proposal
+        pendingTripLink = trip.link
+    }
+
+    func applyTripEstimate(_ estimate: TripEstimate, setBudget: Bool, tripId: String?) {
+        let sum = TripLinkParse.estimateInHKD(estimate) { self.toHKD($0, $1) }
+        let id = tripId ?? estimate.tripId
+        guard let idx = trips.firstIndex(where: { $0.id == id }) ?? trips.firstIndex(where: {
+            (!$0.plannerId.isEmpty && $0.plannerId == estimate.bookId) ||
+            Copy.name($0.name, $0.nameZh).localizedCaseInsensitiveContains(estimate.trip)
+        }) else { return }
+        var trip = trips[idx]
+        trip.plannerEstimateAmount = sum.total
+        trip.plannerEstimateAt = ISO8601DateFormatter().string(from: Date())
+        trip.plannerEstimateCount = estimate.count > 0 ? estimate.count : estimate.lines.count
+        if trip.plannerId.isEmpty, !estimate.bookId.isEmpty { trip.plannerId = estimate.bookId }
+        if trip.plannerTitle.isEmpty, !estimate.trip.isEmpty { trip.plannerTitle = estimate.trip }
+        if setBudget { trip.cashBudget = sum.total }
+        saveTrip(trip)
+        pendingTripEstimate = nil
+    }
+
+    func applyTripLink(_ link: TripPlanLink) {
+        if let idx = trips.firstIndex(where: { $0.id == link.tripId }) {
+            var trip = trips[idx]
+            trip.plannerId = link.bookId
+            if trip.plannerTitle.isEmpty { trip.plannerTitle = link.title }
+            saveTrip(trip)
+        } else if let idx = trips.firstIndex(where: { $0.plannerId == link.bookId }) {
+            var trip = trips[idx]
+            if trip.plannerTitle.isEmpty { trip.plannerTitle = link.title }
+            saveTrip(trip)
+        }
+        pendingTripLink = nil
+    }
+
+    func applyTripProposal(_ proposal: TripSpendProposal, tripId: String, accountId: String) {
+        let today = TodayPage.dayKey(Date())
+        for item in proposal.items {
+            let planned = item.date > today
+            addTransaction(
+                type: "expense",
+                amount: item.amount,
+                accountId: accountId,
+                toAccountId: "",
+                categoryId: "",
+                date: item.date,
+                note: item.label,
+                tripId: tripId,
+                adhoc: planned,
+                planned: planned,
+                currency: item.currency
+            )
+            if !item.key.isEmpty, let tx = transactions.first {
+                var raw = txnRaw[tx.id] ?? [:]
+                raw["plannerKey"] = item.key
+                txnRaw[tx.id] = raw
+            }
+        }
+        if !proposal.bookId.isEmpty, let idx = trips.firstIndex(where: { $0.id == tripId }) {
+            var trip = trips[idx]
+            if trip.plannerId.isEmpty { trip.plannerId = proposal.bookId }
+            if trip.plannerTitle.isEmpty { trip.plannerTitle = proposal.trip }
+            saveTrip(trip)
+        }
+        pendingTripProposal = nil
+        persist()
+    }
+
+    func recentPayees(limit: Int = 8) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for tx in transactions where !tx.planned {
+            let name = Copy.name(tx.payee, tx.payeeZh).trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty || seen.contains(name) { continue }
+            seen.insert(name)
+            out.append(name)
+            if out.count >= limit { break }
+        }
+        return out
     }
 
     func applyAddLink(_ url: URL) {
@@ -577,11 +676,29 @@ final class Book: ObservableObject {
 
     /// Mortgage principal + interest as two posted rows (web split behaviour).
     func addMortgageSplit(principal: Double, interest: Double, accountId: String, toAccountId: String, date: String, note: String, principalCategoryId: String, interestCategoryId: String) {
+        let mate = UUID().uuidString
+        var principalId = ""
+        var interestId = ""
         if principal > 0 {
+            let before = Set(transactions.map(\.id))
             addTransaction(type: "transfer", amount: principal, accountId: accountId, toAccountId: toAccountId, categoryId: principalCategoryId, date: date, note: note.isEmpty ? (Copy.zh ? "本金" : "Principal") : note)
+            principalId = transactions.map(\.id).first { !before.contains($0) } ?? ""
         }
         if interest > 0 {
+            let before = Set(transactions.map(\.id))
             addTransaction(type: "expense", amount: interest, accountId: accountId, toAccountId: "", categoryId: interestCategoryId, date: date, note: note.isEmpty ? (Copy.zh ? "利息" : "Interest") : note)
+            interestId = transactions.map(\.id).first { !before.contains($0) } ?? ""
+        }
+        if !principalId.isEmpty, !interestId.isEmpty {
+            var pRaw = txnRaw[principalId] ?? [:]
+            var iRaw = txnRaw[interestId] ?? [:]
+            pRaw["splitWithId"] = interestId
+            iRaw["splitWithId"] = principalId
+            pRaw["splitMate"] = mate
+            iRaw["splitMate"] = mate
+            txnRaw[principalId] = pRaw
+            txnRaw[interestId] = iRaw
+            persist()
         }
     }
 
