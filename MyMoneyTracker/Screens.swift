@@ -275,6 +275,10 @@ struct TxDetail: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
     let tx: Txn
+    @State private var amount = ""
+    @State private var day = ""
+    @State private var note = ""
+    @State private var categoryId = ""
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -282,14 +286,36 @@ struct TxDetail: View {
                     Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
                     Text(Copy.zh ? "交易" : "Transaction").font(.system(size: 20, weight: .bold))
                     Spacer()
+                    Button(Copy.zh ? "儲存" : "Save") {
+                        book.updateTransaction(tx.id, amount: PadMath.resolve(amount), date: day, note: note, categoryId: categoryId)
+                        dismiss()
+                    }.foregroundStyle(Ink.accent)
                 }
                 .padding(.horizontal, 8)
                 Card {
-                    line(Copy.zh ? "金額" : "Amount", Copy.money(tx.amount, tx.currency))
-                    Hairline(); line(Copy.zh ? "日期" : "Date", tx.date)
-                    if !tx.note.isEmpty { Hairline(); line(Copy.zh ? "備註" : "Note", tx.note) }
+                    HStack {
+                        Text(Copy.zh ? "金額" : "Amount").foregroundStyle(Ink.muted)
+                        TextField("0", text: $amount).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }.padding(16)
+                    Hairline()
+                    HStack {
+                        Text(Copy.zh ? "日期" : "Date").foregroundStyle(Ink.muted)
+                        TextField("yyyy-MM-dd", text: $day).multilineTextAlignment(.trailing)
+                    }.padding(16)
+                    Hairline()
+                    HStack {
+                        Text(Copy.zh ? "備註" : "Note").foregroundStyle(Ink.muted)
+                        TextField(Copy.zh ? "可留空" : "Optional", text: $note).multilineTextAlignment(.trailing)
+                    }.padding(16)
+                    Hairline()
+                    HStack {
+                        Text(Copy.zh ? "分類" : "Category").foregroundStyle(Ink.muted)
+                        Spacer()
+                        Text(book.categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "無" : "None")).foregroundStyle(Ink.accent)
+                    }.padding(16)
+                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: []) { day = $0 }.padding(.horizontal, 8).padding(.bottom, 8)
                 }
-                Button(role: .destructive) { book.deleteTransaction(tx.id); dismiss() } label: {
+                Button { book.deleteTransaction(tx.id); dismiss() } label: {
                     Text(Copy.zh ? "刪除" : "Delete").frame(maxWidth: .infinity).frame(height: 48)
                 }
                 .foregroundStyle(Ink.expense)
@@ -301,9 +327,12 @@ struct TxDetail: View {
         .background(Ink.background)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
-    }
-    private func line(_ k: String, _ v: String) -> some View {
-        HStack { Text(k).foregroundStyle(Ink.muted); Spacer(); Text(v).foregroundStyle(Ink.foreground) }.padding(16)
+        .onAppear {
+            amount = tx.amount == tx.amount.rounded() ? String(Int(tx.amount)) : String(tx.amount)
+            day = tx.date
+            note = tx.note.isEmpty ? tx.payee : tx.note
+            categoryId = tx.categoryId
+        }
     }
 }
 
@@ -312,6 +341,7 @@ struct AssetsPage: View {
     @Binding var adding: Bool
     @State private var editing = false
     @State private var creating = false
+    @State private var editingAccount: Account? = nil
     var body: some View {
         let _ = book.localeTick
         NavigationStack {
@@ -346,6 +376,8 @@ struct AssetsPage: View {
                                             Text(Copy.name(a.name, a.nameZh)).foregroundStyle(Ink.foreground)
                                             Text(a.currency).font(.system(size: 12)).foregroundStyle(Ink.muted)
                                         }
+                                        .contentShape(Rectangle())
+                                        .onTapGesture { if !editing { editingAccount = a } }
                                         Spacer()
                                         Text(Copy.money(a.balance, a.currency)).font(.system(size: 16, weight: .semibold)).monospacedDigit()
                                         if editing { Menu(Copy.zh ? "搬" : "Move") { ForEach(Copy.groups, id: \.self) { g in Button(Copy.groupTitle(g)) { book.place(a.id, before: nil, group: g) } } }.foregroundStyle(Ink.accent) }
@@ -361,6 +393,7 @@ struct AssetsPage: View {
             }
             .background(Ink.background)
             .sheet(isPresented: $creating) { NewAccountSheet() }
+            .sheet(item: $editingAccount) { account in AccountEdit(account: account) }
         }
     }
     private func visible(_ group: String) -> [Account] {
@@ -434,11 +467,65 @@ struct NewAccountSheet: View {
     }
 }
 
+struct AccountEdit: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    var account: Account
+    @State private var name = ""
+    @State private var balance = "0"
+    @State private var include = true
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
+                Spacer()
+                Text(Copy.zh ? "帳戶" : "Account").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Button(Copy.zh ? "儲存" : "Save") {
+                    book.updateAccount(account.id, name: name.isEmpty ? account.name : name, balance: PadMath.resolve(balance), include: include)
+                    dismiss()
+                }.foregroundStyle(Ink.accent)
+            }
+            .padding(16).background(Ink.elevated)
+            ScrollView {
+                Card {
+                    TextField(Copy.zh ? "名稱" : "Name", text: $name).padding(16)
+                    Hairline()
+                    Button { include.toggle() } label: {
+                        HStack {
+                            Text(Copy.zh ? "計入淨資產" : "Include in net worth").foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Image(systemName: include ? "checkmark.circle.fill" : "circle").foregroundStyle(include ? Ink.accent : Ink.faint)
+                        }.padding(16)
+                    }.buttonStyle(PressStyle())
+                }.padding(.top, 12)
+                Text(Copy.money(PadMath.resolve(balance), account.currency))
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 20)
+                Button(Copy.zh ? "刪除帳戶" : "Delete account") {
+                    if book.deleteAccount(account.id) { dismiss() }
+                }
+                .foregroundStyle(Ink.expense)
+                .padding(.top, 8)
+            }
+            AmountKeypad(value: $balance, currency: account.currency, onCurrencyTap: {}, short: true)
+        }
+        .background(Ink.background)
+        .onAppear {
+            name = Copy.name(account.name, account.nameZh)
+            balance = account.balance == account.balance.rounded() ? String(Int(account.balance)) : String(account.balance)
+            include = account.includeInNetWorth
+        }
+    }
+}
+
 struct BudgetPage: View {
     @EnvironmentObject private var book: Book
     @State private var editing = false
     @State private var capText = ""
     @State private var editingCap = false
+    @State private var addingBudget = false
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
     var body: some View {
@@ -446,10 +533,10 @@ struct BudgetPage: View {
         let spent = book.spent(in: month)
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                PageTitle(title: Copy.zh ? "預算" : "Budget", trailing: AnyView(
+                PageTitle(title: Copy.zh ? "預算" : "Budget", trailing: AnyView(HStack {
+                    Button { addingBudget = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
                     Button(editing ? (Copy.zh ? "完成" : "Done") : (Copy.zh ? "編輯" : "Edit")) { editing.toggle() }
-                        .font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.accent)
-                ))
+                }.font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.accent)))
                 Card {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(Copy.zh ? "本月尚餘" : "Left this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
@@ -487,6 +574,7 @@ struct BudgetPage: View {
             .padding(.bottom, 24)
         }
         .background(Ink.background)
+        .sheet(isPresented: $addingBudget) { AddBudgetSheet() }
         .overlay {
             if editingCap {
                 VStack {
@@ -522,5 +610,47 @@ struct BudgetPage: View {
         guard ids.indices.contains(j) else { return }
         ids.swapAt(i, j)
         book.reorderBudgets(ids)
+    }
+}
+
+struct AddBudgetSheet: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    @State private var categoryId = ""
+    @State private var amount = "0"
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
+                Spacer()
+                Text(Copy.zh ? "分類預算" : "Category budget").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Button(Copy.zh ? "加入" : "Add") {
+                    guard !categoryId.isEmpty else { return }
+                    book.addBudget(categoryId: categoryId, monthly: PadMath.resolve(amount))
+                    dismiss()
+                }.foregroundStyle(categoryId.isEmpty ? Ink.faint : Ink.accent)
+            }
+            .padding(16).background(Ink.elevated)
+            ScrollView {
+                Card {
+                    ForEach(book.categories.filter { $0.parentId.isEmpty && $0.kind != "income" }) { cat in
+                        Button { categoryId = cat.id } label: {
+                            HStack {
+                                Text(Copy.name(cat.name, cat.nameZh)).foregroundStyle(Ink.foreground)
+                                Spacer()
+                                if categoryId == cat.id { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
+                            }.padding(.horizontal, 16).frame(minHeight: 48)
+                        }.buttonStyle(PressStyle())
+                    }
+                }.padding(.top, 12)
+                Text(Copy.money(PadMath.resolve(amount), "HKD"))
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.horizontal, 20)
+            }
+            AmountKeypad(value: $amount, currency: "HKD", onCurrencyTap: {}, short: true)
+        }
+        .background(Ink.background)
     }
 }

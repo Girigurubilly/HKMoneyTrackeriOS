@@ -132,6 +132,85 @@ final class Book: ObservableObject {
         }
     }
 
+    func rawRows(_ key: String) -> [[String: Any]] { snapshot[key] as? [[String: Any]] ?? [] }
+
+    func saveRow(_ key: String, _ row: [String: Any]) {
+        let id = str(row["id"])
+        guard !id.isEmpty else { return }
+        var rows = rawRows(key)
+        if let index = rows.firstIndex(where: { str($0["id"]) == id || (key == "fxRates" && str($0["currency"]) == str(row["currency"])) }) {
+            var merged = rows[index]
+            for (field, value) in row { merged[field] = value }
+            rows[index] = merged
+        } else {
+            rows.append(row)
+        }
+        snapshot[key] = rows
+        if key == "trips" { reloadTrips() }
+        if key == "fxRates" { reloadRates() }
+        persist()
+    }
+
+    func deleteRow(_ key: String, _ id: String) {
+        snapshot[key] = rawRows(key).filter { str($0["id"]) != id }
+        if key == "trips" { reloadTrips() }
+        persist()
+    }
+
+    func updateAccount(_ id: String, name: String, balance: Double, include: Bool) {
+        guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
+        accounts[index].name = name
+        accounts[index].nameZh = name
+        accounts[index].balance = balance
+        accounts[index].includeInNetWorth = include
+        persist()
+    }
+
+    func updateTransaction(_ id: String, amount: Double, date: String, note: String, categoryId: String) {
+        guard let index = transactions.firstIndex(where: { $0.id == id }) else { return }
+        apply(transactions[index], sign: -1)
+        transactions[index].amount = amount
+        transactions[index].date = date
+        transactions[index].note = note
+        transactions[index].payee = note
+        transactions[index].payeeZh = note
+        transactions[index].categoryId = categoryId
+        apply(transactions[index], sign: 1)
+        persist()
+    }
+
+    func addCategory(name: String, kind: String) {
+        let id = UUID().uuidString
+        let order = (categories.map(\.sortOrder).max() ?? 0) + 1
+        categories.append(Cat(id: id, name: name, nameZh: name, kind: kind, parentId: "", sortOrder: order))
+        catRaw[id] = [:]
+        persist()
+    }
+
+    func addBudget(categoryId: String, monthly: Double) {
+        let id = UUID().uuidString
+        let order = (budgets.map(\.sortOrder).max() ?? 0) + 1
+        let cat = categories.first { $0.id == categoryId }
+        budgets.append(Cap(id: id, label: cat?.name ?? "", labelZh: cat?.nameZh ?? "", categoryId: categoryId, monthly: monthly, sortOrder: order))
+        budgetRaw[id] = [:]
+        persist()
+    }
+
+    private func reloadTrips() {
+        trips = rawRows("trips").map { dict in
+            Trip(id: str(dict["id"]), name: str(dict["name"]), nameZh: str(dict["nameZh"]), start: str(dict["start"]), end: str(dict["end"]), cashBudget: num(dict["cashBudget"]))
+        }
+    }
+
+    private func reloadRates() {
+        var fx: [String: Double] = [:]
+        for row in rawRows("fxRates") {
+            let code = str(row["currency"])
+            if !code.isEmpty { fx[code] = num(row["perHkd"], 1) }
+        }
+        rates = fx
+    }
+
     func addAccount(name: String, type: String, currency: String, balance: Double) {
         let id = UUID().uuidString
         let group = Copy.groupFor(type)

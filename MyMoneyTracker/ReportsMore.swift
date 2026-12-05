@@ -75,7 +75,7 @@ struct ReportDetail: View {
                 case "trends": trends
                 case "compare": compare
                 case "balance": balance
-                default: BagList(title: title, rows: bag)
+                default: RecordBrowser(storeKey: storeKey)
                 }
             }
             .padding(.bottom, 24)
@@ -194,14 +194,14 @@ struct ReportDetail: View {
             }
         }
     }
-    private var bag: [BagRow] {
+    private var storeKey: String {
         switch id {
-        case "deposits": return book.bag("deposits")
-        case "prices": return book.bag("holdings")
-        case "yearly": return book.bag("yearlyPlans")
-        case "living": return book.bag("mortgage") + book.bag("lifePlan")
-        case "travel": return book.trips.map { BagRow(id: $0.id, title: Copy.name($0.name, $0.nameZh), detail: "\($0.start) – \($0.end)") }
-        default: return book.bag("retirement") + book.bag("retirementAccounts")
+        case "deposits": return "deposits"
+        case "prices": return "holdings"
+        case "yearly": return "yearlyPlans"
+        case "living": return "mortgage"
+        case "travel": return "trips"
+        default: return "retirementAccounts"
         }
     }
 }
@@ -346,6 +346,7 @@ struct MorePage: View {
                         ("retireAccounts", Copy.zh ? "退休帳戶" : "Retirement accounts"),
                         ("deposits", Copy.zh ? "定期存款" : "Deposits"),
                         ("fx", Copy.zh ? "匯率" : "Exchange rates"),
+                        ("categories", Copy.zh ? "分類" : "Categories"),
                     ])
                     label("iCloud")
                     Card {
@@ -424,17 +425,11 @@ struct MoreDetail: View {
                 }
                 .padding(.horizontal, 8)
                 if key == "fx" {
-                    Card {
-                        ForEach(book.rates.keys.sorted(), id: \.self) { code in
-                            HStack {
-                                Text(code).foregroundStyle(Ink.foreground)
-                                Spacer()
-                                Text(String(format: "%.4f", book.rates[code] ?? 0)).monospacedDigit().foregroundStyle(Ink.muted)
-                            }.padding(.horizontal, 16).frame(minHeight: 48)
-                        }
-                    }
+                    FxEditor()
+                } else if key == "categories" {
+                    CategoryEditor()
                 } else {
-                    BagList(title: title, rows: rows)
+                    RecordBrowser(storeKey: storeKey)
                 }
             }.padding(.bottom, 24)
         }
@@ -450,17 +445,106 @@ struct MoreDetail: View {
         case "holdings": return Copy.zh ? "持倉" : "Holdings"
         case "retireAccounts": return Copy.zh ? "退休帳戶" : "Retirement accounts"
         case "deposits": return Copy.zh ? "定期存款" : "Deposits"
+        case "categories": return Copy.zh ? "分類" : "Categories"
         default: return Copy.zh ? "匯率" : "Exchange rates"
         }
     }
-    private var rows: [BagRow] {
+    private var storeKey: String {
         switch key {
-        case "regulars": return book.bag("recurring")
-        case "adhoc": return book.bag("adhocBudgets")
-        case "wishlist": return book.bag("wishlist")
-        case "holdings": return book.bag("holdings")
-        case "retireAccounts": return book.bag("retirementAccounts")
-        default: return book.bag("deposits")
+        case "regulars": return "recurring"
+        case "adhoc": return "adhocBudgets"
+        case "wishlist": return "wishlist"
+        case "holdings": return "holdings"
+        case "retireAccounts": return "retirementAccounts"
+        case "deposits": return "deposits"
+        default: return key
+        }
+    }
+}
+
+struct FxEditor: View {
+    @EnvironmentObject private var book: Book
+    @State private var code = "USD"
+    @State private var rate = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Card {
+                ForEach(book.rates.keys.sorted(), id: \.self) { item in
+                    Button {
+                        code = item
+                        rate = String(format: "%g", book.rates[item] ?? 0)
+                    } label: {
+                        HStack {
+                            Text(item).foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text(String(format: "%.4f", book.rates[item] ?? 0)).monospacedDigit().foregroundStyle(Ink.muted)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 48)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            Card {
+                HStack {
+                    Text(code).foregroundStyle(Ink.foreground)
+                    TextField(Copy.zh ? "每港元" : "Per HKD", text: $rate).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                }
+                .padding(16)
+            }
+            Button(Copy.zh ? "儲存匯率" : "Save rate") {
+                let row: [String: Any] = ["id": code, "currency": code, "perHkd": Double(rate.replacingOccurrences(of: ",", with: "")) ?? 0, "source": "manual"]
+                book.saveRow("fxRates", row)
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(Ink.accent)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+    }
+}
+
+struct CategoryEditor: View {
+    @EnvironmentObject private var book: Book
+    @State private var name = ""
+    @State private var kind = "expense"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Card {
+                TextField(Copy.zh ? "新分類" : "New category", text: $name).padding(16)
+                Hairline()
+                HStack {
+                    ForEach(["expense", "income"], id: \.self) { item in
+                        Button(item == "expense" ? (Copy.zh ? "支出" : "Expense") : (Copy.zh ? "收入" : "Income")) { kind = item }
+                            .foregroundStyle(kind == item ? Ink.accent : Ink.muted)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 12)
+                    }
+                }
+            }
+            Button(Copy.zh ? "加入分類" : "Add category") {
+                let trimmed = name.trimmingCharacters(in: .whitespaces)
+                guard !trimmed.isEmpty else { return }
+                book.addCategory(name: trimmed, kind: kind)
+                name = ""
+            }
+            .foregroundStyle(Color.white)
+            .frame(maxWidth: .infinity)
+            .frame(height: 48)
+            .background(Ink.accent)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(.horizontal, 16)
+            Card {
+                ForEach(book.categories.filter { $0.parentId.isEmpty }) { cat in
+                    HStack {
+                        Text(Copy.name(cat.name, cat.nameZh)).foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Text(cat.kind == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "支出" : "Expense")).foregroundStyle(Ink.muted)
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                }
+            }
         }
     }
 }
