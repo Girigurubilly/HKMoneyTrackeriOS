@@ -279,10 +279,7 @@ final class Book: ObservableObject {
     }
 
     func netWorth() -> Double {
-        accounts.reduce(0) { sum, a in
-            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
-            return sum + toHKD(a.balance, a.currency)
-        }
+        netWorthPartsIncludingOutsideDeposits().net
     }
 
     func toHKD(_ amount: Double, _ ccy: String) -> Double {
@@ -647,11 +644,8 @@ final class Book: ObservableObject {
     }
 
     func lifePlanInputs() -> LifePlanInputs? {
-        let investable = accounts.reduce(0.0) { sum, a in
-            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
-            if a.group == "housing" || a.type == "property" { return sum }
-            return sum + toHKD(a.balance, a.currency)
-        }
+        // Same investable rule as Balance report / web: property + mortgage out, outside TDs in.
+        let investable = investableNow()
         let month = TodayPage.monthKey(Date())
         return LifePlanCalc.parseLifePlan(
             from: snapshot,
@@ -1066,12 +1060,7 @@ final class Book: ObservableObject {
     }
 
     func earliestRetire() -> EarliestRetire {
-        let investable = accounts.reduce(0.0) { sum, a in
-            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
-            // Self-occupied property stays out of spendable by default (exclude property group).
-            if a.group == "housing" || a.type == "property" { return sum }
-            return sum + toHKD(a.balance, a.currency)
-        }
+        let investable = investableNow()
         let month = TodayPage.monthKey(Date())
         let income = income(in: month)
         let spend = spent(in: month)

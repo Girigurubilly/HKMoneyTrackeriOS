@@ -67,7 +67,8 @@ struct ReportDetail: View {
     @State private var spendLeaf = ""
     @State private var spendFrom = ""
     @State private var spendTo = ""
-    @State private var balanceOpen = ""
+    @State private var balanceFocus = "" // "" | assets | liab
+    @State private var balanceOpenRow: WorthRow? = nil
     @State private var trendPick = ""
     @State private var flowPreset = "month"
     @State private var flowFrom = ""
@@ -109,6 +110,10 @@ struct ReportDetail: View {
         .background(Ink.background)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
+        .sheet(item: $balanceOpenRow) { row in
+            BalanceTypeSheet(row: row, side: balanceFocus == "liab" ? "liab" : "assets")
+                .environmentObject(book)
+        }
     }
     private var title: String {
         switch id {
@@ -1031,55 +1036,199 @@ struct ReportDetail: View {
         return last > 0 ? (thisY - last) / last : nil
     }
     private var balance: some View {
-        let groups = Copy.groups
+        let nw = book.netWorthPartsIncludingOutsideDeposits()
+        let parts = book.netWorthBreakdown()
+        let investable = book.investableNow()
+        let debtRatio: Double? = nw.assets > 0 ? nw.liab / nw.assets : nil
+        let typed: [WorthRow] = balanceFocus == "assets" ? parts.assets : (balanceFocus == "liab" ? parts.liabilities : [])
+        let rootRows: [(id: String, name: String, value: Double, color: Color)] = [
+            (id: "assets", name: Copy.zh ? "總資產" : "Assets", value: max(0, nw.assets), color: Ink.chart[0]),
+            (id: "liab", name: Copy.zh ? "總負債" : "Liabilities", value: max(0, nw.liab), color: Ink.chart[1]),
+        ].filter { $0.value > 0 }
+        let typedRows: [(id: String, name: String, value: Double, color: Color)] = typed.enumerated().map { i, r in
+            let name = r.id == "deposits"
+                ? Copy.name(r.label, r.labelZh)
+                : Copy.accountTypeTitle(r.type)
+            return (id: r.id, name: name, value: r.amount, color: Ink.chart[i % Ink.chart.count])
+        }
+        let chartRows = balanceFocus.isEmpty ? rootRows : typedRows
+        let listDenom = balanceFocus.isEmpty ? (nw.assets + nw.liab) : (balanceFocus == "assets" ? nw.assets : nw.liab)
+        let centerValue = balanceFocus.isEmpty ? nw.net : (balanceFocus == "assets" ? nw.assets : nw.liab)
+        let centerLabel = balanceFocus.isEmpty
+            ? (Copy.zh ? "淨資產" : "Net worth")
+            : (balanceFocus == "assets" ? (Copy.zh ? "總資產" : "Assets") : (Copy.zh ? "總負債" : "Liabilities"))
         return VStack(spacing: 12) {
             Card {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Text(Copy.money(book.netWorth(), "HKD")).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text(Copy.zh ? "點分類睇帳戶明細；自住物業預設唔入可動用。" : "Tap a group for account lines. Self-occupied property stays out of spendable by default.")
-                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
-            }
-            Card {
-                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
-                    let rows = book.accounts.filter { Copy.groupFor($0.type) == group && $0.includeInNetWorth }
-                    let total = rows.reduce(0) { $0 + book.toHKD($1.balance, $1.currency) }
-                    if index > 0 { Hairline() }
-                    Button {
-                        balanceOpen = balanceOpen == group ? "" : group
-                    } label: {
-                        HStack {
-                            Text(Copy.groupTitle(group)).foregroundStyle(Ink.foreground)
-                            Spacer()
-                            Text(Copy.money(total, "HKD")).monospacedDigit().foregroundStyle(Ink.foreground)
-                            Image(systemName: balanceOpen == group ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 12)).foregroundStyle(Ink.faint)
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(Copy.zh ? "淨資產" : "Net worth")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                    Text(Copy.money(nw.net, "HKD"))
+                        .font(.system(size: 28, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .foregroundStyle(Ink.foreground)
+                    Text(debtRatioText(debtRatio))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    HStack(spacing: 8) {
+                        balanceSideTile(
+                            title: Copy.zh ? "總資產" : "Assets",
+                            amount: nw.assets,
+                            tone: .assets,
+                            selected: balanceFocus == "assets"
+                        ) {
+                            pickBalanceSide("assets")
                         }
-                        .padding(.horizontal, 16).frame(minHeight: 48)
+                        balanceSideTile(
+                            title: Copy.zh ? "總負債" : "Liabilities",
+                            amount: nw.liab,
+                            tone: .liab,
+                            selected: balanceFocus == "liab"
+                        ) {
+                            pickBalanceSide("liab")
+                        }
+                    }
+                    Text(
+                        (Copy.zh ? "可投資 \(Copy.money(investable, "HKD"))" : "Investable \(Copy.money(investable, "HKD"))")
+                    )
+                    .font(.system(size: 13))
+                    .foregroundStyle(Ink.muted)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Ink.background)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+
+            if !balanceFocus.isEmpty {
+                HStack(spacing: 8) {
+                    Button {
+                        balanceFocus = ""
+                        balanceOpenRow = nil
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(Ink.accent)
+                            .frame(width: 44, height: 44)
                     }
                     .buttonStyle(PressStyle())
-                    if balanceOpen == group {
-                        ForEach(rows, id: \.id) { acc in
-                            HStack {
-                                Text(Copy.name(acc.name, acc.nameZh)).font(.system(size: 14)).foregroundStyle(Ink.muted)
-                                Spacer()
-                                Text(Copy.money(book.toHKD(acc.balance, acc.currency), "HKD"))
-                                    .font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.foreground)
-                            }
-                            .padding(.horizontal, 24).frame(minHeight: 36)
-                        }
-                        if rows.isEmpty {
-                            Text(Copy.zh ? "呢組未有帳戶" : "No accounts in this group")
-                                .font(.system(size: 13)).foregroundStyle(Ink.muted)
-                                .padding(.horizontal, 24).padding(.bottom, 8)
-                        }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(centerLabel).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.foreground)
+                        Text(Copy.money(centerValue, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted).monospacedDigit()
                     }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 4)
+            }
+
+            BalanceDonutChart(
+                rows: chartRows.map { ($0.id, $0.value, $0.color) },
+                centerValue: centerValue,
+                centerLabel: centerLabel
+            ) { id in
+                if balanceFocus.isEmpty {
+                    if id == "assets" || id == "liab" { pickBalanceSide(id) }
+                } else if let row = typed.first(where: { $0.id == id }) {
+                    balanceOpenRow = row
+                }
+            }
+            .frame(height: 220)
+            .padding(.vertical, 4)
+
+            VStack(spacing: 0) {
+                ForEach(Array(chartRows.enumerated()), id: \.element.id) { _, row in
+                    Button {
+                        if balanceFocus.isEmpty {
+                            if row.id == "assets" || row.id == "liab" { pickBalanceSide(row.id) }
+                        } else if let hit = typed.first(where: { $0.id == row.id }) {
+                            balanceOpenRow = hit
+                        }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Circle().fill(row.color).frame(width: 10, height: 10)
+                            Text(row.name).font(.system(size: 14)).foregroundStyle(Ink.foreground).lineLimit(1)
+                            Spacer(minLength: 8)
+                            Text(Copy.money(row.value, "HKD"))
+                                .font(.system(size: 14))
+                                .monospacedDigit()
+                                .foregroundStyle(Ink.muted)
+                            Text(listDenom > 0 ? Copy.pct(row.value / listDenom) : "—")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Ink.faint)
+                                .frame(minWidth: 40, alignment: .trailing)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Ink.faint)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 44)
+                        .background(
+                            (!balanceFocus.isEmpty && balanceOpenRow?.id == row.id)
+                                || (balanceFocus.isEmpty && balanceFocus == row.id)
+                                ? Ink.accentSoft : Color.clear
+                        )
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                if !balanceFocus.isEmpty && chartRows.isEmpty {
+                    Text(Copy.zh ? "未有紀錄" : "Nothing yet")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 24)
                 }
             }
         }
     }
+
+    private enum BalanceTileTone { case assets, liab }
+
+
+    private func debtRatioText(_ ratio: Double?) -> String {
+        guard let ratio else {
+            return Copy.zh ? "資產無對應負債" : "No liabilities against assets"
+        }
+        let pct = Copy.pct(ratio)
+        return Copy.zh ? "負債／資產 \(pct)" : "Debt-to-asset \(pct)"
+    }
+
+    private func pickBalanceSide(_ side: String) {
+        if balanceFocus == side {
+            balanceFocus = ""
+            balanceOpenRow = nil
+        } else {
+            balanceOpenRow = nil
+            balanceFocus = side
+        }
+    }
+
+    private func balanceSideTile(title: String, amount: Double, tone: BalanceTileTone, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(tone == .assets ? Ink.income : Ink.expense)
+                Text(Copy.money(amount, "HKD"))
+                    .font(.system(size: 14, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.foreground)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(tone == .assets ? Ink.income.opacity(0.12) : Ink.expense.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .stroke(selected ? Ink.accent : Color.clear, lineWidth: 2)
+            )
+        }
+        .buttonStyle(PressStyle())
+    }
+
     private var living: some View {
         let today = TodayPage.dayKey(Date())
         let row = book.rawRows("mortgage").first
@@ -1791,3 +1940,188 @@ struct CategoryForm: View {
     }
 }
 
+
+// MARK: - Balance donut + type sheet (web reports-balance)
+
+struct BalanceDonutChart: View {
+    var rows: [(id: String, value: Double, color: Color)]
+    var centerValue: Double
+    var centerLabel: String
+    var onSelect: (String) -> Void
+
+    var body: some View {
+        let displayRows: [(id: String, value: Double, color: Color)] = rows.isEmpty
+            ? [("empty", 1, Ink.line)]
+            : rows
+        let total = max(displayRows.reduce(0) { $0 + $1.value }, 0.0001)
+        GeometryReader { geo in
+            let side = min(geo.size.width, geo.size.height)
+            let ring = side * 0.88
+            ZStack {
+                ForEach(Array(rowSlices(displayRows, total: total).enumerated()), id: \.element.id) { _, slice in
+                    BalanceDonutSlice(start: slice.start, end: slice.end)
+                        .fill(slice.color)
+                        .frame(width: ring, height: ring)
+                        .contentShape(BalanceDonutSlice(start: slice.start, end: slice.end))
+                        .onTapGesture {
+                            if slice.id != "empty" { onSelect(slice.id) }
+                        }
+                }
+                Circle()
+                    .fill(Ink.background)
+                    .frame(width: ring * 0.62, height: ring * 0.62)
+                VStack(spacing: 4) {
+                    Text(Copy.money(centerValue, "HKD"))
+                        .font(.system(size: 16, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Ink.foreground)
+                        .minimumScaleFactor(0.7)
+                        .lineLimit(1)
+                    Text(centerLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(Ink.muted)
+                }
+                .frame(width: ring * 0.55)
+                .allowsHitTesting(false)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+    }
+
+    private func rowSlices(_ rows: [(id: String, value: Double, color: Color)], total: Double) -> [(id: String, start: Double, end: Double, color: Color)] {
+        var angle = -90.0
+        var out: [(id: String, start: Double, end: Double, color: Color)] = []
+        let gap = rows.count > 1 ? 1.2 : 0.0
+        for row in rows {
+            let sweep = 360.0 * (row.value / total) - gap
+            let start = angle
+            let end = angle + max(sweep, 0.5)
+            out.append((row.id, start, end, row.color))
+            angle = end + gap
+        }
+        return out
+    }
+}
+
+private struct BalanceDonutSlice: Shape {
+    var start: Double
+    var end: Double
+    func path(in rect: CGRect) -> Path {
+        let c = CGPoint(x: rect.midX, y: rect.midY)
+        let r = min(rect.width, rect.height) / 2
+        let inner = r * 0.62
+        var p = Path()
+        p.addArc(center: c, radius: r, startAngle: .degrees(start), endAngle: .degrees(end), clockwise: false)
+        p.addArc(center: c, radius: inner, startAngle: .degrees(end), endAngle: .degrees(start), clockwise: true)
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct BalanceTypeSheet: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    var row: WorthRow
+    var side: String
+
+    private var title: String {
+        row.id == "deposits" ? Copy.name(row.label, row.labelZh) : Copy.accountTypeTitle(row.type)
+    }
+
+    var body: some View {
+        let _ = book.localeTick
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Card {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(side == "liab" ? (Copy.zh ? "總負債" : "Liabilities") : (Copy.zh ? "總資產" : "Assets"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(Ink.muted)
+                            Text(Copy.money(row.amount, "HKD"))
+                                .font(.system(size: 28, weight: .bold, design: .rounded))
+                                .monospacedDigit()
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                    }
+                    VStack(spacing: 0) {
+                        ForEach(row.accounts, id: \.id) { acc in
+                            let hkd = abs(NetWorthCalc.accountHkd(acc, toHKD: { book.toHKD($0, $1) }))
+                            HStack {
+                                Text(Copy.name(acc.name, acc.nameZh))
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Ink.foreground)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(Copy.money(hkd, "HKD"))
+                                    .font(.system(size: 14))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Ink.muted)
+                                Text(row.amount > 0 ? Copy.pct(hkd / row.amount) : "—")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Ink.faint)
+                                    .frame(minWidth: 40, alignment: .trailing)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                        }
+                        if row.id == "deposits" {
+                            let outside = book.depositsOutsideBalances()
+                            if !outside.isEmpty {
+                                Text(Copy.zh ? "未計入帳戶結餘嘅定期存款" : "Time deposits outside balances")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Ink.muted)
+                                    .padding(.horizontal, 16)
+                                    .padding(.top, 12)
+                                    .padding(.bottom, 4)
+                                ForEach(Array(outside.enumerated()), id: \.offset) { _, dep in
+                                    let amt = abs(book.toHKD(RawDict.number(dep["amount"]), RawDict.text(dep["currency"], "HKD")))
+                                    let bank = RawDict.text(dep["bank"])
+                                    let end = RawDict.text(dep["endDate"])
+                                    HStack {
+                                        HStack(spacing: 6) {
+                                            Text(bank.isEmpty ? (Copy.zh ? "定期" : "Deposit") : bank)
+                                                .font(.system(size: 14))
+                                                .foregroundStyle(Ink.foreground)
+                                                .lineLimit(1)
+                                            if !end.isEmpty {
+                                                Text(end).font(.system(size: 11)).foregroundStyle(Ink.faint)
+                                            }
+                                        }
+                                        Spacer(minLength: 8)
+                                        Text(Copy.money(amt, "HKD"))
+                                            .font(.system(size: 14))
+                                            .monospacedDigit()
+                                            .foregroundStyle(Ink.muted)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                }
+                            }
+                        }
+                        if row.accounts.isEmpty && (row.id != "deposits" || book.depositsOutsideBalances().isEmpty) {
+                            Text(Copy.zh ? "未有紀錄" : "Nothing yet")
+                                .font(.system(size: 14))
+                                .foregroundStyle(Ink.muted)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 24)
+                        }
+                    }
+                    .background(Ink.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .padding(16)
+            }
+            .background(Ink.background)
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(Copy.zh ? "關閉" : "Close") { dismiss() }
+                        .foregroundStyle(Ink.accent)
+                }
+            }
+        }
+    }
+}

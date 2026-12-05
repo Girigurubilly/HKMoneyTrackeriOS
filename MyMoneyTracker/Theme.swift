@@ -77,6 +77,32 @@ enum Copy {
         default: return "cash"
         }
     }
+    static func accountTypeTitle(_ type: String) -> String {
+        switch type {
+        case "current": return zh ? "往來" : "Current"
+        case "savings": return zh ? "儲蓄" : "Savings"
+        case "cash": return zh ? "現金" : "Cash"
+        case "fx": return zh ? "外幣" : "FX"
+        case "ewallet": return zh ? "電子錢包" : "E-wallet"
+        case "debit": return zh ? "扣帳卡" : "Debit card"
+        case "credit": return zh ? "信用卡" : "Credit card"
+        case "loan": return zh ? "貸款" : "Loan"
+        case "investment": return zh ? "投資" : "Investment"
+        case "mpf": return zh ? "強積金" : "MPF"
+        case "property": return zh ? "物業" : "Property"
+        case "mortgage": return zh ? "按揭" : "Mortgage"
+        case "miles": return zh ? "亞洲萬里通" : "Asia Miles"
+        case "other_asset": return zh ? "其他資產" : "Other asset"
+        default: return type
+        }
+    }
+    static func pct(_ ratio: Double) -> String {
+        let f = NumberFormatter()
+        f.numberStyle = .percent
+        f.maximumFractionDigits = 1
+        f.minimumFractionDigits = 0
+        return f.string(from: NSNumber(value: ratio)) ?? "—"
+    }
 
     // Shared bilingual labels for medium-gap screens
     static var appearance: String { zh ? "外觀" : "Appearance" }

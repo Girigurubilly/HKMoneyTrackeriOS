@@ -836,11 +836,7 @@ struct LifePlanSetupSheet: View {
             let n = PadMath.resolve(s)
             return n > 1 ? n / 100 : n
         }
-        let investable = book.lifePlanInputs()?.investableNow ?? book.accounts.reduce(0.0) { sum, a in
-            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
-            if a.group == "housing" || a.type == "property" { return sum }
-            return sum + book.toHKD(a.balance, a.currency)
-        }
+        let investable = book.lifePlanInputs()?.investableNow ?? book.investableNow()
         let inputs = LifePlanInputs(
             currentAge: PadMath.resolve(currentAge),
             plannedRetireAge: PadMath.resolve(planned),
