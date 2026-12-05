@@ -1,0 +1,414 @@
+import SwiftUI
+
+struct ReportsPage: View {
+    @EnvironmentObject private var book: Book
+    var body: some View {
+        let _ = book.localeTick
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    PageTitle(title: Copy.zh ? "報表" : "Reports")
+                    section(Copy.zh ? "資金" : "Money", [
+                        ("spend", Copy.zh ? "支出" : "Spending"),
+                        ("flow", Copy.zh ? "現金流" : "Cash flow"),
+                        ("trends", Copy.zh ? "走勢" : "Trends"),
+                        ("compare", Copy.zh ? "今年對去年" : "This year vs last"),
+                    ])
+                    section(Copy.zh ? "資產" : "Worth", [
+                        ("balance", Copy.zh ? "資產負債" : "Balance"),
+                        ("deposits", Copy.zh ? "定期存款" : "Deposits"),
+                        ("prices", Copy.zh ? "價格" : "Prices"),
+                    ])
+                    section(Copy.zh ? "長線" : "Long term", [
+                        ("yearly", Copy.zh ? "年度" : "Yearly"),
+                        ("living", Copy.zh ? "生活" : "Living"),
+                        ("travel", Copy.zh ? "旅程" : "Travel"),
+                        ("retire", Copy.zh ? "退休" : "Retirement"),
+                    ])
+                }
+                .padding(.bottom, 24)
+            }
+            .background(Ink.background)
+            .navigationDestination(for: String.self) { id in
+                ReportDetail(id: id)
+            }
+        }
+    }
+    private func section(_ title: String, _ items: [(String, String)]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            Card {
+                ForEach(Array(items.enumerated()), id: \.element.0) { index, item in
+                    if index > 0 { Hairline() }
+                    NavigationLink(value: item.0) {
+                        HStack {
+                            Text(item.1).foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 52)
+                    }
+                }
+            }
+        }
+    }
+}
+
+struct ReportDetail: View {
+    @EnvironmentObject private var book: Book
+    var id: String
+    private var month: String { TodayPage.monthKey(Date()) }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PageTitle(title: title)
+                switch id {
+                case "spend": spend
+                case "flow": flow
+                case "trends": trends
+                case "compare": compare
+                case "balance": balance
+                default: BagList(title: title, rows: bag)
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .background(Ink.background)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private var title: String {
+        switch id {
+        case "spend": return Copy.zh ? "支出" : "Spending"
+        case "flow": return Copy.zh ? "現金流" : "Cash flow"
+        case "trends": return Copy.zh ? "走勢" : "Trends"
+        case "compare": return Copy.zh ? "今年對去年" : "This year vs last"
+        case "balance": return Copy.zh ? "資產負債" : "Balance"
+        case "deposits": return Copy.zh ? "定期存款" : "Deposits"
+        case "prices": return Copy.zh ? "價格" : "Prices"
+        case "yearly": return Copy.zh ? "年度" : "Yearly"
+        case "living": return Copy.zh ? "生活" : "Living"
+        case "travel": return Copy.zh ? "旅程" : "Travel"
+        default: return Copy.zh ? "退休" : "Retirement"
+        }
+    }
+    private var slices: [(String, Double, Color)] {
+        var totals: [String: Double] = [:]
+        for tx in book.transactions where !tx.planned && tx.type == "expense" && tx.date.hasPrefix(month) {
+            totals[tx.categoryId, default: 0] += book.toHKD(tx.amount, tx.currency)
+        }
+        return totals.sorted { $0.value > $1.value }.prefix(8).enumerated().map { index, pair in
+            let name = book.categories.first { $0.id == pair.key }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "其他" : "Other")
+            return (name, pair.value, Ink.chart[index % Ink.chart.count])
+        }
+    }
+    private var spend: some View {
+        VStack(spacing: 12) {
+            Card {
+                Donut(slices: slices.map { ($0.1, $0.2) }).frame(height: 220).padding(16)
+            }
+            Card {
+                ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
+                    if index > 0 { Hairline() }
+                    HStack {
+                        Circle().fill(slice.2).frame(width: 10, height: 10)
+                        Text(slice.0).foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Text(Copy.money(slice.1, "HKD")).monospacedDigit().foregroundStyle(Ink.muted)
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                }
+            }
+        }
+    }
+    private var flow: some View {
+        let income = book.income(in: month)
+        let spent = book.spent(in: month)
+        return Card {
+            FlowRibbon(income: income, spent: spent).frame(height: 220).padding(16)
+            HStack {
+                Text(Copy.zh ? "收入" : "Income").foregroundStyle(Ink.muted)
+                Spacer(); Text(Copy.money(income, "HKD")).foregroundStyle(Ink.income).monospacedDigit()
+            }.padding(.horizontal, 16)
+            HStack {
+                Text(Copy.zh ? "支出" : "Spent").foregroundStyle(Ink.muted)
+                Spacer(); Text(Copy.money(spent, "HKD")).foregroundStyle(Ink.expense).monospacedDigit()
+            }.padding(.horizontal, 16).padding(.bottom, 16)
+        }
+    }
+    private var trends: some View {
+        let months = (0..<6).reversed().compactMap { offset -> (String, Double)? in
+            let cal = Calendar.current
+            guard let date = cal.date(byAdding: .month, value: -offset, to: Date()) else { return nil }
+            let key = TodayPage.monthKey(date)
+            return (String(key.suffix(2)), book.spent(in: key))
+        }
+        return Card { Bars(rows: months).frame(height: 200).padding(16) }
+    }
+    private var compare: some View {
+        let year = Calendar.current.component(.year, from: Date())
+        return Card {
+            ForEach(1...12, id: \.self) { m in
+                let key = String(format: "%04d-%02d", year, m)
+                let prev = String(format: "%04d-%02d", year - 1, m)
+                if m > 1 { Hairline() }
+                HStack {
+                    Text("\(m)").frame(width: 28, alignment: .leading).foregroundStyle(Ink.muted)
+                    Text(Copy.money(book.spent(in: prev), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
+                    Text(Copy.money(book.spent(in: key), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground).monospacedDigit()
+                }
+                .font(.system(size: 14)).padding(.horizontal, 16).frame(minHeight: 40)
+            }
+        }
+    }
+    private var balance: some View {
+        VStack(spacing: 12) {
+            Card {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Copy.money(book.netWorth(), "HKD")).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }
+            Card {
+                ForEach(Array(Copy.groups.enumerated()), id: \.element) { index, group in
+                    let rows = book.accounts.filter { Copy.groupFor($0.type) == group && $0.includeInNetWorth }
+                    let total = rows.reduce(0) { $0 + book.toHKD($1.balance, $1.currency) }
+                    if index > 0 { Hairline() }
+                    HStack {
+                        Text(Copy.groupTitle(group)).foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Text(Copy.money(total, "HKD")).monospacedDigit()
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                }
+            }
+        }
+    }
+    private var bag: [BagRow] {
+        switch id {
+        case "deposits": return book.bag("deposits")
+        case "prices": return book.bag("holdings")
+        case "yearly": return book.bag("yearlyPlans")
+        case "living": return book.bag("mortgage") + book.bag("lifePlan")
+        case "travel": return book.trips.map { BagRow(id: $0.id, title: Copy.name($0.name, $0.nameZh), detail: "\($0.start) – \($0.end)") }
+        default: return book.bag("retirement") + book.bag("retirementAccounts")
+        }
+    }
+}
+
+struct Donut: View {
+    var slices: [(Double, Color)]
+    var body: some View {
+        Canvas { context, size in
+            let total = slices.reduce(0) { $0 + $1.0 }
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let radius = min(size.width, size.height) * 0.36
+            guard total > 0 else {
+                var track = Path()
+                track.addArc(center: center, radius: radius, startAngle: .zero, endAngle: .degrees(360), clockwise: false)
+                context.stroke(track, with: .color(Ink.line), lineWidth: 28)
+                return
+            }
+            var angle = -90.0
+            for slice in slices {
+                let sweep = slice.0 / total * 360
+                var path = Path()
+                path.addArc(center: center, radius: radius, startAngle: .degrees(angle), endAngle: .degrees(angle + sweep - 1.2), clockwise: false)
+                context.stroke(path, with: .color(slice.1), style: StrokeStyle(lineWidth: 28, lineCap: .butt))
+                angle += sweep
+            }
+        }
+    }
+}
+
+struct FlowRibbon: View {
+    var income: Double
+    var spent: Double
+    var body: some View {
+        Canvas { context, size in
+            let maxV = max(income, spent, 1)
+            let inH = max(12, size.height * income / maxV * 0.7)
+            let outH = max(12, size.height * spent / maxV * 0.7)
+            let yIn = (size.height - inH) / 2
+            let yOut = (size.height - outH) / 2
+            var ribbon = Path()
+            ribbon.move(to: CGPoint(x: 28, y: yIn))
+            ribbon.addCurve(to: CGPoint(x: size.width - 28, y: yOut), control1: CGPoint(x: size.width * 0.45, y: yIn), control2: CGPoint(x: size.width * 0.55, y: yOut))
+            ribbon.addLine(to: CGPoint(x: size.width - 28, y: yOut + outH))
+            ribbon.addCurve(to: CGPoint(x: 28, y: yIn + inH), control1: CGPoint(x: size.width * 0.55, y: yOut + outH), control2: CGPoint(x: size.width * 0.45, y: yIn + inH))
+            ribbon.closeSubpath()
+            context.fill(ribbon, with: .color(Ink.accent.opacity(0.28)))
+            context.fill(Path(roundedRect: CGRect(x: 8, y: yIn, width: 18, height: inH), cornerRadius: 3), with: .color(Ink.income))
+            context.fill(Path(roundedRect: CGRect(x: size.width - 26, y: yOut, width: 18, height: outH), cornerRadius: 3), with: .color(Ink.expense))
+        }
+    }
+}
+
+struct Bars: View {
+    var rows: [(String, Double)]
+    var body: some View {
+        Canvas { context, size in
+            let maxV = max(rows.map(\.1).max() ?? 1, 1)
+            let gap: CGFloat = 8
+            let width = (size.width - gap * CGFloat(rows.count - 1)) / CGFloat(max(rows.count, 1))
+            for (index, row) in rows.enumerated() {
+                let h = max(4, (size.height - 22) * row.1 / maxV)
+                let x = CGFloat(index) * (width + gap)
+                let rect = CGRect(x: x, y: size.height - 18 - h, width: width, height: h)
+                context.fill(Path(roundedRect: rect, cornerRadius: 4), with: .color(Ink.accent))
+                context.draw(Text(row.0).font(.system(size: 11)).foregroundStyle(Ink.muted), at: CGPoint(x: x + width / 2, y: size.height - 8))
+            }
+        }
+    }
+}
+
+struct BagList: View {
+    var title: String
+    var rows: [BagRow]
+    var body: some View {
+        Card {
+            if rows.isEmpty {
+                Text(Copy.zh ? "呢度未有資料" : "Nothing here yet").foregroundStyle(Ink.muted).frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                if index > 0 { Hairline() }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).foregroundStyle(Ink.foreground)
+                    if !row.detail.isEmpty { Text(row.detail).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                }
+                .padding(.horizontal, 16).frame(minHeight: 52).frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+    }
+}
+
+struct MorePage: View {
+    @EnvironmentObject private var book: Book
+    var body: some View {
+        let _ = book.localeTick
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    PageTitle(title: Copy.zh ? "更多" : "More")
+                    label(Copy.zh ? "每日" : "Daily")
+                    links([
+                        ("regulars", Copy.zh ? "定期" : "Regulars"),
+                        ("adhoc", Copy.zh ? "一次性" : "One-off"),
+                        ("wishlist", Copy.zh ? "想買" : "Wishlist"),
+                    ])
+                    label(Copy.zh ? "資產" : "Assets")
+                    links([
+                        ("holdings", Copy.zh ? "持倉" : "Holdings"),
+                        ("retireAccounts", Copy.zh ? "退休帳戶" : "Retirement accounts"),
+                        ("deposits", Copy.zh ? "定期存款" : "Deposits"),
+                        ("fx", Copy.zh ? "匯率" : "Exchange rates"),
+                    ])
+                    label("iCloud")
+                    Card {
+                        HStack {
+                            Text("iCloud").foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text(book.icloudOn ? (Copy.zh ? "已開啟" : "On") : (Copy.zh ? "未開啟" : "Off")).foregroundStyle(Ink.muted)
+                        }.padding(.horizontal, 16).frame(minHeight: 52)
+                        Hairline()
+                        Button { backup() } label: {
+                            Text(Copy.zh ? "備份到 iCloud" : "Back up to iCloud").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).frame(minHeight: 52)
+                        }.foregroundStyle(Ink.accent)
+                        if !book.status.isEmpty {
+                            Hairline()
+                            Text(book.status).font(.system(size: 13)).foregroundStyle(Ink.muted).padding(16)
+                        }
+                    }
+                    label(Copy.zh ? "分類" : "Categories")
+                    Card {
+                        ForEach(Array(book.categories.filter { $0.parentId.isEmpty }.enumerated()), id: \.element.id) { index, cat in
+                            if index > 0 { Hairline() }
+                            Text(Copy.name(cat.name, cat.nameZh)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
+                }
+                .padding(.bottom, 24)
+            }
+            .background(Ink.background)
+            .navigationDestination(for: String.self) { key in
+                MoreDetail(key: key)
+            }
+        }
+    }
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+    }
+    private func links(_ items: [(String, String)]) -> some View {
+        Card {
+            ForEach(Array(items.enumerated()), id: \.element.0) { index, item in
+                if index > 0 { Hairline() }
+                NavigationLink(value: item.0) {
+                    HStack {
+                        Text(item.1).foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
+                    }.padding(.horizontal, 16).frame(minHeight: 52)
+                }
+            }
+        }
+    }
+    private func backup() {
+        guard let vc = topController() else { book.backupNow(); return }
+        if LedgerStore.cloudAllowed { book.backupNow(); return }
+        ICloudPrompt.ask(from: vc, force: LedgerStore.accessChoice() == "deny") { allowed in
+            if allowed {
+                LedgerStore.warmUp()
+                if FileManager.default.ubiquityIdentityToken == nil { ICloudPrompt.askSettings(from: vc) }
+                book.backupNow()
+            }
+        }
+    }
+}
+
+struct MoreDetail: View {
+    @EnvironmentObject private var book: Book
+    var key: String
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                PageTitle(title: title)
+                if key == "fx" {
+                    Card {
+                        ForEach(book.rates.keys.sorted(), id: \.self) { code in
+                            HStack {
+                                Text(code).foregroundStyle(Ink.foreground)
+                                Spacer()
+                                Text(String(format: "%.4f", book.rates[code] ?? 0)).monospacedDigit().foregroundStyle(Ink.muted)
+                            }.padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
+                } else {
+                    BagList(title: title, rows: rows)
+                }
+            }.padding(.bottom, 24)
+        }
+        .background(Ink.background)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+    private var title: String {
+        switch key {
+        case "regulars": return Copy.zh ? "定期" : "Regulars"
+        case "adhoc": return Copy.zh ? "一次性" : "One-off"
+        case "wishlist": return Copy.zh ? "想買" : "Wishlist"
+        case "holdings": return Copy.zh ? "持倉" : "Holdings"
+        case "retireAccounts": return Copy.zh ? "退休帳戶" : "Retirement accounts"
+        case "deposits": return Copy.zh ? "定期存款" : "Deposits"
+        default: return Copy.zh ? "匯率" : "Exchange rates"
+        }
+    }
+    private var rows: [BagRow] {
+        switch key {
+        case "regulars": return book.bag("recurring")
+        case "adhoc": return book.bag("adhocBudgets")
+        case "wishlist": return book.bag("wishlist")
+        case "holdings": return book.bag("holdings")
+        case "retireAccounts": return book.bag("retirementAccounts")
+        default: return book.bag("deposits")
+        }
+    }
+}

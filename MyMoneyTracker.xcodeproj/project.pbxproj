@@ -8,7 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		A10000000000000000000021 /* MyMoneyTrackerApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000011; };
-		A10000000000000000000022 /* WebShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012; };
+		A10000000000000000000022 /* LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012; };
+		A1000000000000000000002F /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019; };
+		A1000000000000000000002A /* Book.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A; };
+		A1000000000000000000002B /* BookMigrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001B; };
+		A1000000000000000000002C /* Chrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001C; };
+		A1000000000000000000002D /* Screens.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001D; };
+		A1000000000000000000002E /* ReportsMore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001E; };
 		A10000000000000000000023 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000013; };
 		A10000000000000000000024 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014; };
 		A10000000000000000000025 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016; };
@@ -17,7 +23,13 @@
 /* Begin PBXFileReference section */
 		A10000000000000000000010 /* MyMoneyTracker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MyMoneyTracker.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000011 /* MyMoneyTrackerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyMoneyTrackerApp.swift; sourceTree = "<group>"; };
-		A10000000000000000000012 /* WebShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WebShell.swift; sourceTree = "<group>"; };
+		A10000000000000000000012 /* LedgerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LedgerStore.swift; sourceTree = "<group>"; };
+		A10000000000000000000019 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		A1000000000000000000001A /* Book.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Book.swift; sourceTree = "<group>"; };
+		A1000000000000000000001B /* BookMigrator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BookMigrator.swift; sourceTree = "<group>"; };
+		A1000000000000000000001C /* Chrome.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Chrome.swift; sourceTree = "<group>"; };
+		A1000000000000000000001D /* Screens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Screens.swift; sourceTree = "<group>"; };
+		A1000000000000000000001E /* ReportsMore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportsMore.swift; sourceTree = "<group>"; };
 		A10000000000000000000013 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A10000000000000000000014 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		A10000000000000000000015 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
@@ -48,7 +60,13 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000011 /* MyMoneyTrackerApp.swift */,
-				A10000000000000000000012 /* WebShell.swift */,
+				A10000000000000000000012 /* LedgerStore.swift */,
+				A10000000000000000000019 /* Theme.swift */,
+				A1000000000000000000001A /* Book.swift */,
+				A1000000000000000000001B /* BookMigrator.swift */,
+				A1000000000000000000001C /* Chrome.swift */,
+				A1000000000000000000001D /* Screens.swift */,
+				A1000000000000000000001E /* ReportsMore.swift */,
 				A10000000000000000000013 /* Assets.xcassets */,
 				A10000000000000000000015 /* Info.plist */,
 				A10000000000000000000016 /* InfoPlist.strings */,
@@ -143,7 +161,13 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000021 /* MyMoneyTrackerApp.swift in Sources */,
-				A10000000000000000000022 /* WebShell.swift in Sources */,
+				A10000000000000000000022 /* LedgerStore.swift in Sources */,
+				A1000000000000000000002F /* Theme.swift in Sources */,
+				A1000000000000000000002A /* Book.swift in Sources */,
+				A1000000000000000000002B /* BookMigrator.swift in Sources */,
+				A1000000000000000000002C /* Chrome.swift in Sources */,
+				A1000000000000000000002D /* Screens.swift in Sources */,
+				A1000000000000000000002E /* ReportsMore.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

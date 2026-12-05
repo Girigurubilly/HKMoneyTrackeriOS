@@ -4,16 +4,18 @@ import UIKit
 @main
 struct MyMoneyTrackerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @StateObject private var book = Book()
 
     var body: some Scene {
         WindowGroup {
-            RootView()
+            AppShell()
+                .environmentObject(book)
+                .background(OrientationAnchor())
+                .tint(Ink.accent)
         }
     }
 }
 
-/// The phone and the inner display can turn. The Duo cover, and a window on
-/// another display, stay portrait — including when that screen is held vertically.
 final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
@@ -26,8 +28,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        if Self.locksPortrait(window) { return .portrait }
-        return .allButUpsideDown
+        Self.locksPortrait(window) ? .portrait : .allButUpsideDown
     }
 
     static func locksPortrait(_ window: UIWindow?) -> Bool {
@@ -49,40 +50,32 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-struct RootView: View {
-    var body: some View {
-        WebShell(url: AppSite.home)
-            .ignoresSafeArea()
-            .background(Color(red: 0.965, green: 0.945, blue: 0.906))
-            .onAppear {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                    guard LedgerStore.accessChoice() == nil, let vc = topController() else { return }
-                    ICloudPrompt.ask(from: vc) { allowed in
-                        guard allowed else { return }
-                        DispatchQueue.global(qos: .utility).async { LedgerStore.warmUp() }
-                        if FileManager.default.ubiquityIdentityToken == nil, let host = topController() {
-                            ICloudPrompt.askSettings(from: host)
-                        }
-                    }
-                }
-            }
+struct OrientationAnchor: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> OrientationController { OrientationController() }
+    func updateUIViewController(_ controller: OrientationController, context: Context) {}
+}
+
+final class OrientationController: UIViewController {
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        AppDelegate.locksPortrait(view.window) ? .portrait : .allButUpsideDown
+    }
+    override var shouldAutorotate: Bool { !AppDelegate.locksPortrait(view.window) }
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        AppDelegate.enforcePortrait(view.window)
     }
 }
 
 enum ICloudPrompt {
     private static var presenting = false
-
     static func ask(from vc: UIViewController, force: Bool = false, then: @escaping (Bool) -> Void) {
         if !force, let choice = LedgerStore.accessChoice() {
             then(choice == "allow")
             return
         }
-        if presenting {
-            then(LedgerStore.cloudAllowed)
-            return
-        }
+        if presenting { then(LedgerStore.cloudAllowed); return }
         presenting = true
-        let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let zh = Copy.zh
         let alert = UIAlertController(
             title: zh ? "「MoneyTracker」想取用 iCloud" : "“MoneyTracker” Would Like to Access iCloud",
             message: zh ? "帳本會備份到 iCloud Drive，方便喺呢部 iPhone 還原。" : "Your ledger is backed up to iCloud Drive so it can be restored on this iPhone.",
@@ -102,7 +95,7 @@ enum ICloudPrompt {
     }
 
     static func askSettings(from vc: UIViewController) {
-        let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let zh = Copy.zh
         let alert = UIAlertController(
             title: zh ? "需要登入 iCloud" : "Sign in to iCloud",
             message: zh ? "請到「設定」登入 Apple ID，並打開 iCloud Drive。" : "Sign in with your Apple ID in Settings and turn on iCloud Drive.",
