@@ -16,7 +16,6 @@ struct MyMoneyTrackerApp: App {
             AppShell()
                 .environmentObject(book)
                 .environmentObject(settings)
-                .background(OrientationAnchor())
                 .tint(Ink.accent)
                 .id(settings.paintTick)
                 .onOpenURL { url in
@@ -34,53 +33,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
-        NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in
-            for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
-                for window in scene.windows { Self.enforcePortrait(window) }
-            }
-        }
+        // Do not pin Duo inner/outer poses to portrait — size classes + system TabView drive layout.
         return true
     }
 
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
-        Self.locksPortrait(window) ? .portrait : .allButUpsideDown
-    }
-
-    static func locksPortrait(_ window: UIWindow?) -> Bool {
-        guard let scene = window?.windowScene else { return false }
-        // External / Duo outer: allow landscape so the right-side toolbar can use the short-wide pose.
-        let role = scene.session.role
-        if role == .windowExternalDisplayNonInteractive { return false }
-        if scene.screen != UIScreen.main { return false }
-        let scale = max(scene.screen.scale, 1)
-        let native = scene.screen.nativeBounds
-        let w = min(native.width, native.height) / scale
-        let h = max(native.width, native.height) / scale
-        // Cover portrait pose stays locked upright; cover landscape is handled by size (outerRight chrome).
-        return w >= 440 && w <= 520 && h >= 640 && h <= 740
-    }
-
-    static func enforcePortrait(_ window: UIWindow?) {
-        guard locksPortrait(window), let scene = window?.windowScene else { return }
-        guard #available(iOS 16.0, *) else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { _ in }
-    }
-}
-
-struct OrientationAnchor: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> OrientationController { OrientationController() }
-    func updateUIViewController(_ controller: OrientationController, context: Context) {}
-}
-
-final class OrientationController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        AppDelegate.locksPortrait(view.window) ? .portrait : .allButUpsideDown
-    }
-    override var shouldAutorotate: Bool { !AppDelegate.locksPortrait(view.window) }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        AppDelegate.enforcePortrait(view.window)
+        // Allow landscape on every display (Duo outer, Duo inner, phone). Info.plist already lists landscape.
+        .allButUpsideDown
     }
 }
 

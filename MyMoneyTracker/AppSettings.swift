@@ -73,7 +73,7 @@ enum WallpaperMode: String, CaseIterable, Identifiable {
     }
 }
 
-enum NavSlot: String, CaseIterable, Identifiable {
+enum NavSlot: String, CaseIterable, Identifiable, Hashable {
     case today, assets, budget, reports, more
     var id: String { rawValue }
     var title: String {

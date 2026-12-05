@@ -4,7 +4,7 @@ import UIKit
 struct AppShell: View {
     @EnvironmentObject private var book: Book
     @ObservedObject private var settings = AppSettings.shared
-    @State private var tab = 0
+    @State private var tab: NavSlot = .today
     @State private var adding = false
     @State private var isExternal = false
     @Environment(\.scenePhase) private var scenePhase
@@ -16,16 +16,8 @@ struct AppShell: View {
             ZStack {
                 Ink.background.ignoresSafeArea()
                 wallpaperLayer
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) {
-                        if layout.chrome == .innerLeft { sideRail(leading: true) }
-                        pages
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .environment(\.layoutMetrics, layout)
-                        if layout.chrome == .outerRight { sideRail(leading: false) }
-                    }
-                    if layout.showsBottomDock { phoneBar }
-                }
+                systemTabShell
+                    .environment(\.layoutMetrics, layout)
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .background(ExternalWindowReader { isExternal = $0 })
@@ -39,6 +31,7 @@ struct AppShell: View {
             if !book.ready { book.bootstrap() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { askICloud() }
             if book.pendingAdd != nil { adding = true }
+            if !tabSlots.contains(tab) { tab = tabSlots.first ?? .today }
         }
         .onChange(of: book.pendingAdd) { _ in
             if book.pendingAdd != nil { adding = true }
@@ -53,7 +46,7 @@ struct AppShell: View {
             if phase == .background { settings.lockNow() }
         }
         .onChange(of: settings.accessMode) { _ in
-            if tab >= tabs.count { tab = max(0, tabs.count - 1) }
+            if !tabSlots.contains(tab) { tab = tabSlots.first ?? .today }
             settings.bumpPaint()
         }
         .onReceive(NotificationCenter.default.publisher(for: .moneyTrackerOpenURL)) { note in
@@ -61,74 +54,51 @@ struct AppShell: View {
         }
     }
 
-    private var pages: some View {
-        Group {
-            switch pageIndex(for: tab) {
-            case 1: AssetsPage(adding: $adding)
-            case 2: BudgetPage()
-            case 3: ReportsPage()
-            case 4: MorePage()
-            default: TodayPage(adding: $adding)
-            }
-        }
-    }
-
-    private func sideRail(leading: Bool) -> some View {
-        VStack(spacing: 4) {
-            ForEach(Array(tabs.enumerated()), id: \.offset) { index, item in
-                Button { tab = index } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.icon).font(.system(size: 20))
-                        Text(item.title).font(.system(size: 10, weight: .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.7)
+    /// System `TabView` so Duo can place tabs in the vertical system toolbar / inner sidebar.
+    /// Custom side rails are gone — they stay in content and never enter the Duo bar.
+    @ViewBuilder
+    private var systemTabShell: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: $tab) {
+                ForEach(tabSlots) { slot in
+                    Tab(slot.title, systemImage: settings.icon(for: slot), value: slot) {
+                        tabRoot(for: slot)
                     }
-                    .foregroundStyle(tab == index ? Ink.accent : Ink.muted)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
                 }
-                .buttonStyle(PressStyle())
             }
-            Spacer()
-            Button { adding = true } label: {
-                Image(systemName: "plus").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 48, height: 48).background(Ink.accent).clipShape(Circle())
-            }
-            .buttonStyle(PressStyle())
-            .padding(.bottom, 12)
-        }
-        .frame(width: leading ? 88 : 72)
-        .background(Ink.elevated)
-        .overlay(alignment: leading ? .trailing : .leading) { Ink.line.frame(width: 1) }
-    }
-
-    private var phoneBar: some View {
-        HStack {
-            ForEach(Array(tabs.enumerated()), id: \.offset) { index, item in
-                Button { tab = index } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: item.icon).font(.system(size: 20))
-                        Text(item.title).font(.system(size: 10, weight: .medium))
-                    }
-                    .foregroundStyle(tab == index ? Ink.accent : Ink.muted)
-                    .frame(maxWidth: .infinity)
+            .tabViewStyle(.sidebarAdaptable)
+            .modifier(DuoSidebarPlacement())
+        } else {
+            TabView(selection: $tab) {
+                ForEach(tabSlots) { slot in
+                    tabRoot(for: slot)
+                        .tabItem { Label(slot.title, systemImage: settings.icon(for: slot)) }
+                        .tag(slot)
                 }
-                .buttonStyle(PressStyle())
             }
         }
-        .padding(.top, 6)
-        .padding(.bottom, 4)
-        .background(Ink.elevated)
-        .overlay(alignment: .top) { Ink.line.frame(height: 1) }
     }
 
-    private var tabs: [(title: String, icon: String, slot: NavSlot)] {
-        let slots: [NavSlot] = settings.accessMode == .kid
+    @ViewBuilder
+    private func tabRoot(for slot: NavSlot) -> some View {
+        switch slot {
+        case .today:
+            TodayPage(adding: $adding)
+        case .assets:
+            AssetsPage(adding: $adding)
+        case .budget:
+            BudgetPage()
+        case .reports:
+            ReportsPage()
+        case .more:
+            MorePage()
+        }
+    }
+
+    private var tabSlots: [NavSlot] {
+        settings.accessMode == .kid
             ? [.today, .assets, .budget, .more]
             : [.today, .assets, .budget, .reports, .more]
-        return slots.map { slot in
-            (slot.title, settings.icon(for: slot), slot)
-        }
     }
 
     @ViewBuilder
@@ -141,12 +111,6 @@ struct AppShell: View {
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
         }
-    }
-    private func pageIndex(for tabIndex: Int) -> Int {
-        if settings.accessMode == .kid {
-            return [0, 1, 2, 4][tabIndex]
-        }
-        return tabIndex
     }
 
     private var gate: some View {
@@ -166,6 +130,17 @@ struct AppShell: View {
             } else {
                 book.reloadFromCloud()
             }
+        }
+    }
+}
+
+/// iOS 27 Duo: prefer sidebar on the inner display when `sidebarAdaptable` is active.
+private struct DuoSidebarPlacement: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.0, *) {
+            content.defaultTabBarPlacement(.sidebar)
+        } else {
+            content
         }
     }
 }
@@ -200,8 +175,8 @@ struct TodayPage: View {
                     .padding(.bottom, 96)
                 }
                 .background(Ink.background)
-                if !searching, layout.showsBottomDock {
-                    Button { adding = true } label: {
+                if !searching {
+                    DuoSafeFAB(action: { adding = true }) {
                         Image(systemName: "plus")
                             .font(.system(size: 26, weight: .semibold))
                             .foregroundStyle(.white)
@@ -209,10 +184,8 @@ struct TodayPage: View {
                             .background(Ink.accent)
                             .clipShape(Circle())
                             .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
+                            .accessibilityLabel(Copy.zh ? "記一筆" : "Add")
                     }
-                    .buttonStyle(PressStyle())
-                    .padding(.trailing, 16)
-                    .padding(.bottom, 16)
                 }
                 if searching { SearchCover(open: $searching) }
             }
