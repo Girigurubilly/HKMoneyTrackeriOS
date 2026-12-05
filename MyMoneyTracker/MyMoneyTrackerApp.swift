@@ -46,6 +46,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 enum ICloudPrompt {
     private static var presenting = false
     static func ask(from vc: UIViewController, force: Bool = false, then: @escaping (Bool) -> Void) {
+        // TEMPORARY: iCloud off — never prompt.
+        if !LedgerStore.iCloudEnabled {
+            then(false)
+            return
+        }
         if !force, let choice = LedgerStore.accessChoice() {
             then(choice == "allow")
             return
@@ -72,6 +77,7 @@ enum ICloudPrompt {
     }
 
     static func askSettings(from vc: UIViewController) {
+        if !LedgerStore.iCloudEnabled { return }
         let zh = Copy.zh
         let alert = UIAlertController(
             title: zh ? "需要登入 iCloud" : "Sign in to iCloud",

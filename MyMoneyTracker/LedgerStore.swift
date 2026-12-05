@@ -1,6 +1,8 @@
 import Foundation
 
-/// Local ledger plus an iCloud Drive copy. Uploads go through a file coordinator.
+/// Local ledger store. iCloud Drive sync is temporarily disabled so the app
+/// builds and runs without an iCloud capability / Apple Team ID.
+/// Flip `iCloudEnabled` back to `true` and restore entitlements to re-enable.
 enum LedgerStore {
     struct Result {
         var ok: Bool
@@ -11,8 +13,12 @@ enum LedgerStore {
         var detail: String?
     }
 
+    /// TEMPORARY: set `true` to restore iCloud (also re-add entitlements / capability).
+    static let iCloudEnabled = false
+
     private static let containerID = "iCloud.hk.giriguru.mymoneytracker"
     private static let accessKey = "icloud.access"
+    private static let migratedKey = "icloud.local-migrate-v1"
     private static let lock = NSLock()
 
     private enum CloudAccess {
@@ -22,16 +28,26 @@ enum LedgerStore {
         case skipped
     }
 
-    static func accessChoice() -> String? { UserDefaults.standard.string(forKey: accessKey) }
-    static func setAccess(allowed: Bool) { UserDefaults.standard.set(allowed ? "allow" : "deny", forKey: accessKey) }
-    static var cloudAllowed: Bool { accessChoice() == "allow" }
+    static func accessChoice() -> String? {
+        if !iCloudEnabled { return "deny" }
+        return UserDefaults.standard.string(forKey: accessKey)
+    }
+
+    static func setAccess(allowed: Bool) {
+        if !iCloudEnabled { return }
+        UserDefaults.standard.set(allowed ? "allow" : "deny", forKey: accessKey)
+    }
+
+    static var cloudAllowed: Bool {
+        iCloudEnabled && accessChoice() == "allow"
+    }
 
     static func localFileExists() -> Bool {
         FileManager.default.fileExists(atPath: localURL().path)
     }
 
     static func warmUp() {
-        guard cloudAllowed else { return }
+        guard iCloudEnabled, cloudAllowed else { return }
         lock.lock()
         defer { lock.unlock() }
         _ = cloudFileURL()
@@ -45,7 +61,13 @@ enum LedgerStore {
     }
 
     private static func cloudFileURL() -> CloudAccess {
-        guard cloudAllowed else { return .skipped }
+        guard iCloudEnabled, cloudAllowed else { return .skipped }
+        return resolveCloudURL()
+    }
+
+    /// Resolve the ubiquity Documents/ledger.json URL without checking the allow flag
+    /// (used once for migrate-after-disable).
+    private static func resolveCloudURL() -> CloudAccess {
         let fm = FileManager.default
         if fm.ubiquityIdentityToken == nil { return .signedOut }
         for attempt in 0..<6 {
@@ -106,10 +128,40 @@ enum LedgerStore {
 
     private static func code(of error: Error) -> String { String((error as NSError).code) }
 
+    /// One-shot: if local is missing/older and a ubiquity ledger is still reachable, copy it into Application Support.
+    private static func migrateFromUbiquityIfNeeded(local: (editedAt: String, snapshot: Any)?) -> (editedAt: String, snapshot: Any)? {
+        guard !UserDefaults.standard.bool(forKey: migratedKey) else { return local }
+        defer { UserDefaults.standard.set(true, forKey: migratedKey) }
+        guard case .ready(let url) = resolveCloudURL() else { return local }
+        guard let cloud = readUbiquitous(url, appear: 2, download: 8) else { return local }
+        if let local, local.editedAt >= cloud.editedAt {
+            return local
+        }
+        let edited = cloud.editedAt.isEmpty ? ISO8601DateFormatter().string(from: Date()) : cloud.editedAt
+        if let snap = cloud.snapshot as? [String: Any],
+           let data = try? JSONSerialization.data(withJSONObject: ["editedAt": edited, "snapshot": snap]) {
+            try? data.write(to: localURL(), options: .atomic)
+        }
+        return cloud
+    }
+
     static func load() -> Result {
         lock.lock()
         defer { lock.unlock() }
-        let local = parseLedger(localURL())
+        var local = parseLedger(localURL())
+
+        if !iCloudEnabled {
+            local = migrateFromUbiquityIfNeeded(local: local)
+            return Result(
+                ok: true,
+                icloud: false,
+                editedAt: local?.editedAt ?? "",
+                snapshot: local?.snapshot,
+                reason: "local-only",
+                detail: nil
+            )
+        }
+
         switch cloudFileURL() {
         case .skipped:
             return Result(ok: true, icloud: false, editedAt: local?.editedAt ?? "", snapshot: local?.snapshot, reason: "needs-access", detail: nil)
@@ -138,6 +190,12 @@ enum LedgerStore {
         } catch {
             return Result(ok: false, icloud: false, editedAt: edited, snapshot: nil, reason: "local-failed", detail: code(of: error))
         }
+
+        // TEMPORARY: never write to iCloud while disabled.
+        if !iCloudEnabled {
+            return Result(ok: true, icloud: false, editedAt: edited, snapshot: nil, reason: "local-only", detail: nil)
+        }
+
         guard icloud, cloudAllowed else {
             return Result(ok: true, icloud: false, editedAt: edited, snapshot: nil, reason: cloudAllowed ? "skipped" : "needs-access", detail: nil)
         }

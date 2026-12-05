@@ -198,7 +198,7 @@
 						CreatedOnToolsVersion = 16.0;
 						SystemCapabilities = {
 							com.apple.iCloud = {
-								enabled = 1;
+								enabled = 0;
 							};
 						};
 					};

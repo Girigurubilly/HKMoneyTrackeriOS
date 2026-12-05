@@ -29,7 +29,6 @@ struct AppShell: View {
         .overlay { if settings.appLockEnabled && !settings.unlocked { LockGateView() } }
         .onAppear {
             if !book.ready { book.bootstrap() }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { askICloud() }
             if book.pendingAdd != nil { adding = true }
             if !tabSlots.contains(tab) { tab = tabSlots.first ?? .today }
         }
@@ -119,18 +118,6 @@ struct AppShell: View {
         }
     }
 
-    private func askICloud() {
-        guard LedgerStore.accessChoice() == nil, let vc = topController() else { return }
-        ICloudPrompt.ask(from: vc) { allowed in
-            guard allowed else { return }
-            DispatchQueue.global(qos: .utility).async { LedgerStore.warmUp() }
-            if FileManager.default.ubiquityIdentityToken == nil, let host = topController() {
-                ICloudPrompt.askSettings(from: host)
-            } else {
-                book.reloadFromCloud()
-            }
-        }
-    }
 }
 
 struct TodayPage: View {

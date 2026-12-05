@@ -1569,26 +1569,11 @@ struct MorePage: View {
                     ])
                     label(Copy.zh ? "資料" : "Data")
                     LedgerBridgeCard()
-                    Card {
-                        HStack(spacing: 12) {
-                            Image(systemName: "icloud").foregroundStyle(Ink.accent).frame(width: 22)
-                            Text("iCloud").foregroundStyle(Ink.foreground)
-                            Spacer()
-                            Text(book.icloudOn ? (Copy.zh ? "已開啟" : "On") : (Copy.zh ? "未開啟" : "Off")).foregroundStyle(Ink.muted)
-                        }.padding(.horizontal, 16).frame(minHeight: 52)
-                        Hairline()
-                        Button { backup() } label: {
-                            HStack(spacing: 12) {
-                                Image(systemName: "arrow.up.icloud").frame(width: 22)
-                                Text(Copy.zh ? "備份到 iCloud" : "Back up to iCloud")
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16).frame(minHeight: 52)
-                        }.foregroundStyle(Ink.accent)
-                        if !book.status.isEmpty {
-                            Hairline()
-                            Text(book.status).font(.system(size: 13)).foregroundStyle(Ink.muted).padding(16)
-                        }
+                    if !book.status.isEmpty {
+                        Text(book.status)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Ink.muted)
+                            .padding(.horizontal, 20)
                     }
                     Button { book.flipLocale() } label: {
                         Text((Copy.zh ? "語言" : "Language") + ": " + (Copy.zh ? "繁體中文" : "English"))
@@ -1626,17 +1611,6 @@ struct MorePage: View {
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
                     }.padding(.horizontal, 16).frame(minHeight: 52)
                 }
-            }
-        }
-    }
-    private func backup() {
-        guard let vc = topController() else { book.backupNow(); return }
-        if LedgerStore.cloudAllowed { book.backupNow(); return }
-        ICloudPrompt.ask(from: vc, force: LedgerStore.accessChoice() == "deny") { allowed in
-            if allowed {
-                LedgerStore.warmUp()
-                if FileManager.default.ubiquityIdentityToken == nil { ICloudPrompt.askSettings(from: vc) }
-                book.backupNow()
             }
         }
     }

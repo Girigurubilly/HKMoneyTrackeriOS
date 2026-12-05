@@ -110,7 +110,7 @@ enum Copy {
     static var accessMode: String { zh ? "使用模式" : "Access mode" }
     static var accessHint: String { zh ? "長輩模式放大字級與按鈕。兒童可記帳、管理常用帳戶，同用簡單預算。" : "Elderly mode uses larger text. Kids can add transactions, manage everyday accounts, and use a simple budget." }
     static var security: String { zh ? "保安" : "Security" }
-    static var securityHint: String { zh ? "用 Face ID／裝置密碼鎖定 App。帳本仍然只存在你部機同 iCloud，唔會上傳到伺服器。" : "Lock the app with Face ID or your device passcode. The ledger stays on-device and in your iCloud — nothing is uploaded to a server." }
+    static var securityHint: String { zh ? "用 Face ID／裝置密碼鎖定 App。帳本只存在你部機（iCloud 暫時關閉），唔會上傳到伺服器。" : "Lock the app with Face ID or your device passcode. The ledger stays on this device (iCloud temporarily off) — nothing is uploaded to a server." }
     static var appLock: String { zh ? "App 鎖定" : "App lock" }
     static var unlock: String { zh ? "解鎖" : "Unlock" }
     static var holdings: String { zh ? "持倉" : "Holdings" }

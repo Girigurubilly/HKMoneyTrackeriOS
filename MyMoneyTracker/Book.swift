@@ -85,7 +85,8 @@ final class Book: ObservableObject {
     }
 
     func bootstrap() {
-        // Local + iCloud only. Web data comes from More → Import web JSON (no webview).
+        // Local Application Support only while iCloud is temporarily off.
+        // Web data comes from More → Import web JSON (no webview).
         queue.async { self.publish(LedgerStore.load()) }
     }
 
@@ -99,8 +100,8 @@ final class Book: ObservableObject {
             DispatchQueue.main.async {
                 self.icloudOn = result.icloud
                 self.status = Copy.zh
-                    ? "已匯入網頁備份。之後可用 iCloud 同步呢部 iPhone。"
-                    : "Imported the web backup. Use iCloud to sync this iPhone after this."
+                    ? "已匯入網頁備份。帳本只存喺呢部機（iCloud 暫時關閉）。"
+                    : "Imported the web backup. Ledger stays on this device (iCloud temporarily off)."
             }
             return "ok"
         } catch WebSnapshotIOError.emptyLedger {
@@ -265,8 +266,9 @@ final class Book: ObservableObject {
     func reloadFromCloud() { queue.async { self.publish(LedgerStore.load()) } }
 
     func backupNow() {
+        // TEMPORARY: local persist only while LedgerStore.iCloudEnabled is false.
         queue.async {
-            let result = LedgerStore.save(snapshot: self.snapshot, icloud: true)
+            let result = LedgerStore.save(snapshot: self.snapshot, icloud: LedgerStore.cloudAllowed)
             DispatchQueue.main.async {
                 self.icloudOn = result.icloud
                 self.status = Self.message(result)
@@ -1252,10 +1254,13 @@ final class Book: ObservableObject {
 
     private static func message(_ result: LedgerStore.Result) -> String {
         switch result.reason {
+        case "local-only", "skipped", "needs-access":
+            return Copy.zh ? "已存到本機（iCloud 暫時關閉）" : "Saved on this device (iCloud temporarily off)"
         case "ok": return Copy.zh ? "已備份到 iCloud" : "Backed up to iCloud"
         case "signed-out": return Copy.zh ? "未登入 iCloud。請到「設定」登入。" : "Not signed in to iCloud."
         case "no-container": return Copy.zh ? "未開到 iCloud 容器。" : "iCloud container is unavailable."
         case "write-failed": return Copy.zh ? "iCloud 寫入失敗（\(result.detail ?? "")）" : "iCloud write failed (\(result.detail ?? ""))"
+        case "local-failed": return Copy.zh ? "本機儲存失敗（\(result.detail ?? "")）" : "Local save failed (\(result.detail ?? ""))"
         default: return Copy.zh ? "未允許 iCloud" : "iCloud access is off"
         }
     }
