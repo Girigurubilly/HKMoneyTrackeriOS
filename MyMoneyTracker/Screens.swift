@@ -12,15 +12,18 @@ struct AppShell: View {
         let _ = settings.paintTick
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && geo.size.height >= 520
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    if wide { rail }
-                    pages.frame(maxWidth: .infinity, maxHeight: .infinity)
+            ZStack {
+                Ink.background.ignoresSafeArea()
+                wallpaperLayer
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        if wide { rail }
+                        pages.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    if !wide { phoneBar }
                 }
-                if !wide { phoneBar }
             }
             .frame(width: geo.size.width, height: geo.size.height)
-            .background(Ink.background)
         }
         .scaleEffect(settings.effectiveScale, anchor: .top)
         .sheet(isPresented: $adding) { AddSheet() }
@@ -111,19 +114,25 @@ struct AppShell: View {
         .overlay(alignment: .top) { Ink.line.frame(height: 1) }
     }
 
-    private var tabs: [(title: String, icon: String)] {
-        var all: [(title: String, icon: String)] = [
-            (Copy.zh ? "今天" : "Today", "sun.max"),
-            (Copy.zh ? "資產" : "Assets", "creditcard"),
-            (Copy.zh ? "預算" : "Budget", "chart.pie"),
-            (Copy.zh ? "報表" : "Reports", "doc.text"),
-            (Copy.zh ? "更多" : "More", "ellipsis"),
-        ]
-        if settings.accessMode == .kid {
-            // Kids: Today, Assets, Budget, More (no deep reports)
-            all = [all[0], all[1], all[2], all[4]]
+    private var tabs: [(title: String, icon: String, slot: NavSlot)] {
+        let slots: [NavSlot] = settings.accessMode == .kid
+            ? [.today, .assets, .budget, .more]
+            : [.today, .assets, .budget, .reports, .more]
+        return slots.map { slot in
+            (slot.title, settings.icon(for: slot), slot)
         }
-        return all
+    }
+
+    @ViewBuilder
+    private var wallpaperLayer: some View {
+        if settings.wallpaperMode != .none, let img = settings.loadWallpaperImage() {
+            Image(uiImage: img)
+                .resizable()
+                .scaledToFill()
+                .opacity(settings.wallpaperOpacity)
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
+        }
     }
     private func pageIndex(for tabIndex: Int) -> Int {
         if settings.accessMode == .kid {

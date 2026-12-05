@@ -14,6 +14,8 @@ struct HoldingsPageView: View {
     @State private var currency = "HKD"
     @State private var importingCSV = false
     @State private var importMessage = ""
+    @State private var refreshingQuotes = false
+    @State private var quoteMessage = ""
 
     private var rows: [HoldingRow] { HoldingsCalc.parse(book.rawRows("holdings")) }
 
@@ -39,11 +41,22 @@ struct HoldingsPageView: View {
                 }
                 .padding(16)
             }
-            HStack {
+            HStack(spacing: 12) {
                 Button { importingCSV = true } label: {
                     Label(Copy.zh ? "匯入 CSV" : "Import CSV", systemImage: "square.and.arrow.down")
                 }
                 .foregroundStyle(Ink.accent)
+                Button {
+                    Task { await refreshQuotes() }
+                } label: {
+                    if refreshingQuotes {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label(Copy.zh ? "更新報價" : "Refresh quotes", systemImage: "arrow.clockwise")
+                    }
+                }
+                .foregroundStyle(Ink.accent)
+                .disabled(refreshingQuotes || rows.isEmpty)
                 Spacer()
                 Button { creating = true } label: {
                     Label(Copy.zh ? "新增" : "Add", systemImage: "plus")
@@ -53,6 +66,9 @@ struct HoldingsPageView: View {
             .padding(.horizontal, 16)
             if !importMessage.isEmpty {
                 Text(importMessage).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            }
+            if !quoteMessage.isEmpty {
+                Text(quoteMessage).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
             }
             if rows.isEmpty {
                 Card {
@@ -212,6 +228,38 @@ struct HoldingsPageView: View {
         editing = nil
     }
 
+    @MainActor
+    private func refreshQuotes() async {
+        refreshingQuotes = true
+        quoteMessage = ""
+        defer { refreshingQuotes = false }
+        let current = HoldingsCalc.parse(book.rawRows("holdings"))
+        guard !current.isEmpty else { return }
+        let hits = await QuoteFetch.fetchHoldingQuotes(rows: current.map { (market: $0.market, symbol: $0.symbol) })
+        var raw = book.rawRows("holdings")
+        var updated = 0
+        let stamp = TodayPage.dayKey(Date())
+        for i in raw.indices {
+            let market = (raw[i]["market"] as? String) ?? "hk"
+            let symbol = (raw[i]["symbol"] as? String) ?? ""
+            let key = QuoteFetch.quoteKey(market: market, symbol: symbol)
+            guard var hit = hits[key] else { continue }
+            if hit.pence { hit.price /= 100; if let p = hit.prevClose { hit.prevClose = p / 100 } }
+            raw[i]["lastPrice"] = hit.price
+            raw[i]["lastPriceAt"] = stamp
+            if let name = hit.name, !name.isEmpty, ((raw[i]["name"] as? String) ?? "").isEmpty {
+                raw[i]["name"] = name
+            }
+            updated += 1
+        }
+        if updated > 0 {
+            book.replaceRawRows("holdings", raw)
+        }
+        quoteMessage = Copy.zh
+            ? "已更新 \(updated)/\(current.count) 筆（騰訊／東財／Yahoo；唔經 GitHub）。"
+            : "Updated \(updated)/\(current.count) (Tencent / Eastmoney / Yahoo; not via GitHub)."
+    }
+
     private func format(_ n: Double) -> String {
         if n == n.rounded() { return String(Int(n)) }
         return String(format: "%g", n)
@@ -220,12 +268,29 @@ struct HoldingsPageView: View {
 
 struct PricesReportView: View {
     @EnvironmentObject private var book: Book
+    @State private var refreshing = false
+    @State private var message = ""
     private var rows: [HoldingRow] { HoldingsCalc.parse(book.rawRows("holdings")) }
     var body: some View {
         let _ = book.localeTick
         VStack(alignment: .leading, spacing: 12) {
-            Text(Copy.zh ? "按持倉顯示最近價格。報價喺 App 內手動更新（唔會向 GitHub 拉價）。" : "Latest prices from your holdings. Update prices in the app — nothing is fetched from GitHub.")
+            Text(Copy.zh ? "按持倉顯示最近價格。可一鍵向騰訊／東財／Yahoo 更新（唔會向 GitHub／Pages 拉價）。" : "Latest holdings prices. Refresh pulls Tencent / Eastmoney / Yahoo directly — not GitHub or Pages.")
                 .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 16)
+            HStack {
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    if refreshing { ProgressView().controlSize(.small) }
+                    else { Label(Copy.zh ? "更新報價" : "Refresh quotes", systemImage: "arrow.clockwise") }
+                }
+                .foregroundStyle(Ink.accent)
+                .disabled(refreshing || rows.isEmpty)
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            if !message.isEmpty {
+                Text(message).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            }
             if rows.isEmpty {
                 Card { Text(Copy.noHoldings).foregroundStyle(Ink.muted).padding(16) }
             } else {
@@ -248,5 +313,31 @@ struct PricesReportView: View {
                 }
             }
         }
+    }
+
+    @MainActor
+    private func refresh() async {
+        refreshing = true
+        message = ""
+        defer { refreshing = false }
+        let current = HoldingsCalc.parse(book.rawRows("holdings"))
+        let hits = await QuoteFetch.fetchHoldingQuotes(rows: current.map { (market: $0.market, symbol: $0.symbol) })
+        var raw = book.rawRows("holdings")
+        var updated = 0
+        let stamp = TodayPage.dayKey(Date())
+        for i in raw.indices {
+            let market = (raw[i]["market"] as? String) ?? "hk"
+            let symbol = (raw[i]["symbol"] as? String) ?? ""
+            guard var hit = hits[QuoteFetch.quoteKey(market: market, symbol: symbol)] else { continue }
+            if hit.pence { hit.price /= 100 }
+            raw[i]["lastPrice"] = hit.price
+            raw[i]["lastPriceAt"] = stamp
+            if let name = hit.name, !name.isEmpty { raw[i]["name"] = name }
+            updated += 1
+        }
+        if updated > 0 { book.replaceRawRows("holdings", raw) }
+        message = Copy.zh
+            ? "已更新 \(updated)/\(current.count) 筆。"
+            : "Updated \(updated)/\(current.count)."
     }
 }

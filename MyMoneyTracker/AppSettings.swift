@@ -1,6 +1,7 @@
 import Foundation
 import LocalAuthentication
 import SwiftUI
+import UIKit
 import Combine
 
 enum AccessMode: String, CaseIterable, Identifiable {
@@ -60,6 +61,41 @@ enum ThemePreset: String, CaseIterable, Identifiable {
     }
 }
 
+enum WallpaperMode: String, CaseIterable, Identifiable {
+    case none, theme, custom
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .none: return Copy.zh ? "冇" : "None"
+        case .theme: return Copy.zh ? "主題" : "Theme"
+        case .custom: return Copy.zh ? "自訂相簿" : "Photo"
+        }
+    }
+}
+
+enum NavSlot: String, CaseIterable, Identifiable {
+    case today, assets, budget, reports, more
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .today: return Copy.zh ? "今天" : "Today"
+        case .assets: return Copy.zh ? "資產" : "Assets"
+        case .budget: return Copy.zh ? "預算" : "Budget"
+        case .reports: return Copy.zh ? "報表" : "Reports"
+        case .more: return Copy.zh ? "更多" : "More"
+        }
+    }
+    var defaultIcon: String {
+        switch self {
+        case .today: return "sun.max"
+        case .assets: return "creditcard"
+        case .budget: return "chart.pie"
+        case .reports: return "doc.text"
+        case .more: return "ellipsis"
+        }
+    }
+}
+
 enum FontSizePreset: String, CaseIterable, Identifiable {
     case sm, md, lg, xl
     var id: String { rawValue }
@@ -105,6 +141,16 @@ final class AppSettings: ObservableObject {
     }
     @Published var unlocked = false
     @Published var lockError = ""
+    @Published var wallpaperMode: WallpaperMode {
+        didSet { UserDefaults.standard.set(wallpaperMode.rawValue, forKey: "app.wallpaperMode") }
+    }
+    @Published var wallpaperOpacity: Double {
+        didSet { UserDefaults.standard.set(wallpaperOpacity, forKey: "app.wallpaperOpacity") }
+    }
+    /// SF Symbol name overrides per nav slot.
+    @Published var navIcons: [String: String] {
+        didSet { UserDefaults.standard.set(navIcons, forKey: "app.navIcons") }
+    }
     /// Tick so views observing settings redraw Ink-dependent layouts.
     @Published var paintTick = 0
 
@@ -124,9 +170,107 @@ final class AppSettings: ObservableObject {
         fontSize = FontSizePreset(rawValue: f) ?? .md
         appLockEnabled = UserDefaults.standard.bool(forKey: "app.lockEnabled")
         unlocked = !appLockEnabled
+        let wm = UserDefaults.standard.string(forKey: "app.wallpaperMode") ?? "none"
+        wallpaperMode = WallpaperMode(rawValue: wm) ?? .none
+        let op = UserDefaults.standard.double(forKey: "app.wallpaperOpacity")
+        wallpaperOpacity = op > 0 ? min(0.7, max(0.1, op)) : 0.28
+        navIcons = (UserDefaults.standard.dictionary(forKey: "app.navIcons") as? [String: String]) ?? [:]
     }
 
     func bumpPaint() { paintTick &+= 1 }
+
+    func icon(for slot: NavSlot) -> String {
+        if let custom = navIcons[slot.rawValue], !custom.isEmpty { return custom }
+        return defaultIcon(for: slot, theme: theme)
+    }
+
+    func setNavIcon(_ slot: NavSlot, _ symbol: String) {
+        var next = navIcons
+        if symbol.isEmpty || symbol == slot.defaultIcon {
+            next.removeValue(forKey: slot.rawValue)
+        } else {
+            next[slot.rawValue] = symbol
+        }
+        navIcons = next
+        bumpPaint()
+    }
+
+    func resetNavIcons() {
+        navIcons = [:]
+        bumpPaint()
+    }
+
+    func defaultIcon(for slot: NavSlot, theme: ThemePreset) -> String {
+        switch theme {
+        case .explorer:
+            switch slot {
+            case .today: return "sun.max"
+            case .assets: return "map"
+            case .budget: return "suitcase"
+            case .reports: return "airplane"
+            case .more: return "ellipsis"
+            }
+        case .pinky:
+            switch slot {
+            case .today: return "heart"
+            case .assets: return "diamond"
+            case .budget: return "leaf"
+            case .reports: return "star"
+            case .more: return "ellipsis"
+            }
+        case .cyberpunk:
+            switch slot {
+            case .today: return "bolt"
+            case .assets: return "flame"
+            case .budget: return "antenna.radiowaves.left.and.right"
+            case .reports: return "circle.hexagongrid"
+            case .more: return "ellipsis"
+            }
+        case .hongkong:
+            switch slot {
+            case .today: return "building.columns"
+            case .assets: return "ferry"
+            case .budget: return "chart.pie"
+            case .reports: return "chart.bar"
+            case .more: return "ellipsis"
+            }
+        case .dark:
+            switch slot {
+            case .today: return "chart.xyaxis.line"
+            case .assets: return "chart.bar.xaxis"
+            default: return slot.defaultIcon
+            }
+        default:
+            return slot.defaultIcon
+        }
+    }
+
+    var wallpaperFileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("custom-wallpaper.jpg")
+    }
+
+    func loadWallpaperImage() -> UIImage? {
+        let url = wallpaperFileURL
+        guard FileManager.default.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return UIImage(data: data)
+    }
+
+    func saveWallpaper(_ image: UIImage) {
+        guard let data = image.jpegData(compressionQuality: 0.82) else { return }
+        try? data.write(to: wallpaperFileURL, options: .atomic)
+        wallpaperMode = .custom
+        bumpPaint()
+    }
+
+    func clearCustomWallpaper() {
+        try? FileManager.default.removeItem(at: wallpaperFileURL)
+        if wallpaperMode == .custom { wallpaperMode = .none }
+        bumpPaint()
+    }
 
     func authenticate() {
         lockError = ""

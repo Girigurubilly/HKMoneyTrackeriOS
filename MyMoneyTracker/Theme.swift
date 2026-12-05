@@ -80,7 +80,7 @@ enum Copy {
 
     // Shared bilingual labels for medium-gap screens
     static var appearance: String { zh ? "外觀" : "Appearance" }
-    static var appearanceHint: String { zh ? "主題、字級同使用模式會套用成個 App。" : "Theme, type size and access mode apply across the app." }
+    static var appearanceHint: String { zh ? "主題、字級、桌布同導覽圖示會套用成個 App。" : "Theme, type size, wallpaper and nav icons apply across the app." }
     static var accessMode: String { zh ? "使用模式" : "Access mode" }
     static var accessHint: String { zh ? "長輩模式放大字級與按鈕。兒童可記帳、管理常用帳戶，同用簡單預算。" : "Elderly mode uses larger text. Kids can add transactions, manage everyday accounts, and use a simple budget." }
     static var security: String { zh ? "保安" : "Security" }

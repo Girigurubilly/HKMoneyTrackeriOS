@@ -1,8 +1,17 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 
 struct AppearanceSettingsView: View {
     @ObservedObject private var settings = AppSettings.shared
     @EnvironmentObject private var book: Book
+    @State private var photoItem: PhotosPickerItem? = nil
+    private let navChoices = [
+        "sun.max", "wallet.pass", "creditcard", "chart.pie", "doc.text", "ellipsis",
+        "heart", "star", "leaf", "flame", "bolt", "airplane", "map", "building.columns",
+        "ferry", "suitcase", "chart.bar", "chart.xyaxis.line", "house", "person",
+        "gift", "cart", "cup.and.saucer", "gamecontroller", "music.note", "camera",
+    ]
 
     var body: some View {
         let _ = book.localeTick
@@ -88,6 +97,111 @@ struct AppearanceSettingsView: View {
                     }
                 }
                 .padding(.horizontal, 16)
+
+                section(Copy.zh ? "桌布" : "Wallpaper")
+                Text(Copy.zh ? "用相簿相片做背景，唔會經網頁。" : "Pick a photo from the library. Stored on-device only.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 16)
+                HStack(spacing: 8) {
+                    ForEach(WallpaperMode.allCases) { mode in
+                        Button {
+                            if mode != .custom { settings.wallpaperMode = mode; settings.bumpPaint() }
+                            else if settings.loadWallpaperImage() != nil {
+                                settings.wallpaperMode = .custom
+                                settings.bumpPaint()
+                            }
+                        } label: {
+                            Text(mode.title)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(settings.wallpaperMode == mode ? Color.white : Ink.foreground)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 44)
+                                .background(settings.wallpaperMode == mode ? Ink.accent : Ink.elevated)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+                PhotosPicker(selection: $photoItem, matching: .images) {
+                    Label(Copy.zh ? "揀相" : "Choose photo", systemImage: "photo")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.accent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .padding(.horizontal, 16)
+                .onChange(of: photoItem) { item in
+                    guard let item else { return }
+                    Task {
+                        if let data = try? await item.loadTransferable(type: Data.self),
+                           let img = UIImage(data: data) {
+                            await MainActor.run {
+                                settings.saveWallpaper(img)
+                                book.objectWillChange.send()
+                            }
+                        }
+                    }
+                }
+                if settings.wallpaperMode != .none {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(Copy.zh ? "透明度" : "Opacity").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Slider(value: Binding(
+                            get: { settings.wallpaperOpacity },
+                            set: { settings.wallpaperOpacity = $0; settings.bumpPaint() }
+                        ), in: 0.12...0.6, step: 0.02)
+                    }
+                    .padding(.horizontal, 16)
+                }
+                if settings.loadWallpaperImage() != nil {
+                    Button {
+                        settings.clearCustomWallpaper()
+                        book.objectWillChange.send()
+                    } label: {
+                        Text(Copy.zh ? "清除自訂桌布" : "Clear custom wallpaper")
+                            .font(.system(size: 14)).foregroundStyle(Ink.expense)
+                    }
+                    .padding(.horizontal, 20)
+                }
+
+                section(Copy.zh ? "導覽圖示" : "Nav icons")
+                Text(Copy.zh ? "為每個分頁揀 SF Symbol；重設會跟主題預設。" : "Pick an SF Symbol per tab. Reset follows the theme defaults.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 16)
+                ForEach(NavSlot.allCases) { slot in
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(slot.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(navChoices, id: \.self) { symbol in
+                                    let on = settings.icon(for: slot) == symbol
+                                    Button {
+                                        settings.setNavIcon(slot, symbol)
+                                        book.objectWillChange.send()
+                                    } label: {
+                                        Image(systemName: symbol)
+                                            .font(.system(size: 18))
+                                            .foregroundStyle(on ? Color.white : Ink.foreground)
+                                            .frame(width: 44, height: 44)
+                                            .background(on ? Ink.accent : Ink.elevated)
+                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                Button {
+                    settings.resetNavIcons()
+                    book.objectWillChange.send()
+                } label: {
+                    Text(Copy.zh ? "重設導覽圖示" : "Reset nav icons")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Ink.accent)
+                }
+                .padding(.horizontal, 20)
             }
             .padding(.bottom, 24)
         }

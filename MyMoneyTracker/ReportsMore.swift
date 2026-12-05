@@ -65,6 +65,10 @@ struct ReportDetail: View {
     @State private var spendTab = "expense"
     @State private var spendFocus = ""
     @State private var spendLeaf = ""
+    @State private var spendFrom = ""
+    @State private var spendTo = ""
+    @State private var balanceOpen = ""
+    @State private var trendPick = ""
     @State private var flowPreset = "month"
     @State private var flowFrom = ""
     @State private var flowTo = ""
@@ -128,6 +132,22 @@ struct ReportDetail: View {
         let cap = book.monthCap
         let left = cap > 0 ? cap - spent : income - spent
         let save = income > 0 ? (income - spent) / income : 0
+        let today = TodayPage.dayKey(Date())
+        let ytdMonths = (1...(Int(today.dropFirst(5).prefix(2)) ?? 1)).map { String(format: "%@-%02d", String(today.prefix(4)), $0) }
+        let ytdIncome = ytdMonths.reduce(0.0) { $0 + book.income(in: $1) }
+        let ytdSpent = ytdMonths.reduce(0.0) { $0 + book.spent(in: $1) }
+        let saveY = ytdIncome > 0 ? (ytdIncome - ytdSpent) / ytdIncome : 0
+        let next14 = dashboardNext14(today: today)
+        let after = left - next14
+        let travelIds = Set(book.categories.filter {
+            let n = ($0.name + " " + $0.nameZh).lowercased()
+            return n.contains("旅") || n.contains("travel") || n.contains("trip") || $0.id.contains("travel")
+        }.flatMap { cat in [cat.id] + book.categories.filter { $0.parentId == cat.id }.map(\.id) })
+        let year = String(today.prefix(4))
+        let travelYtd = book.transactions.filter {
+            !$0.planned && $0.type == "expense" && $0.date.hasPrefix(year) && travelIds.contains($0.categoryId)
+        }.reduce(0.0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let travelBudget = book.annualTravelBudget
         return VStack(spacing: 12) {
             Card {
                 VStack(alignment: .leading, spacing: 4) {
@@ -136,15 +156,24 @@ struct ReportDetail: View {
                     Text((left >= 0 ? "+" : "−") + Copy.money(abs(left), "HKD"))
                         .font(.system(size: 32, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(left >= 0 ? Ink.income : Ink.expense)
+                    if next14 > 0.5 {
+                        Text((Copy.zh ? "扣未來 14 日承諾後 " : "After next 14d commitments ") + ((after >= 0 ? "+" : "−") + Copy.money(abs(after), "HKD")))
+                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
                 Hairline()
                 dashRow(Copy.zh ? "本月開支" : "Spent this month", cap > 0 ? "\(Copy.money(spent, "HKD")) / \(Copy.money(cap, "HKD"))" : Copy.money(spent, "HKD"))
+                dashRow(Copy.zh ? "未來 14 日承諾" : "Next 14 days", Copy.money(next14, "HKD"))
                 dashRow(Copy.zh ? "本月收入" : "Income this month", Copy.money(income, "HKD"))
                 dashRow(Copy.zh ? "淨資產" : "Net worth", Copy.money(book.netWorth(), "HKD"))
                 dashRow(Copy.zh ? "本月儲蓄率" : "Saved this month", income > 0 ? String(format: "%.0f%%", save * 100) : "—")
+                dashRow(Copy.zh ? "今年至今儲蓄率" : "YTD savings rate", ytdIncome > 0 ? String(format: "%.0f%%", saveY * 100) : "—")
                 dashRow(Copy.zh ? "可真正退休" : "Can truly retire", dashboardRetireLabel(book.earliestRetire()))
+                if travelBudget > 0 {
+                    dashRow(Copy.zh ? "今年旅費" : "Travel YTD", "\(Copy.money(travelYtd, "HKD")) / \(Copy.money(travelBudget, "HKD"))")
+                }
             }
             Card {
                 HStack {
@@ -173,6 +202,42 @@ struct ReportDetail: View {
             }
             .buttonStyle(PressStyle())
         }
+    }
+    private func dashboardNext14(today: String) -> Double {
+        let cal = Calendar.current
+        let df = DateFormatter()
+        df.calendar = Calendar(identifier: .gregorian)
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(identifier: "Asia/Hong_Kong")
+        df.dateFormat = "yyyy-MM-dd"
+        guard let start = df.date(from: today) else { return 0 }
+        let end = cal.date(byAdding: .day, value: 14, to: start) ?? start
+        let endKey = TodayPage.dayKey(end)
+        var total = 0.0
+        for row in book.rawRows("recurring") {
+            let typ = (row["type"] as? String) ?? "expense"
+            guard typ == "expense" else { continue }
+            let next = (row["nextDate"] as? String) ?? ""
+            if !next.isEmpty, next >= today, next <= endKey {
+                let amt = (row["amount"] as? NSNumber)?.doubleValue ?? 0
+                let ccy = (row["currency"] as? String) ?? "HKD"
+                total += book.toHKD(amt, ccy)
+            }
+        }
+        for row in book.rawRows("adhocBudgets") {
+            if (row["paid"] as? Bool) == true { continue }
+            let when = (row["date"] as? String) ?? (row["month"] as? String) ?? ""
+            let day: String = {
+                if when.count >= 10 { return String(when.prefix(10)) }
+                if when.count == 7 { return when + "-01" }
+                return ""
+            }()
+            guard !day.isEmpty, day >= today, day <= endKey else { continue }
+            let amt = (row["amount"] as? NSNumber)?.doubleValue ?? 0
+            let ccy = (row["currency"] as? String) ?? "HKD"
+            total += book.toHKD(amt, ccy)
+        }
+        return total
     }
     private var mortgageOutstanding: Double {
         book.rawRows("mortgage").reduce(0) { $0 + (($1["outstanding"] as? NSNumber)?.doubleValue ?? 0) }
@@ -207,6 +272,7 @@ struct ReportDetail: View {
                         ("last", Copy.zh ? "上月" : "Last month"),
                         ("year", Copy.zh ? "今年" : "This year"),
                         ("lastYear", Copy.zh ? "去年" : "Last year"),
+                        ("custom", Copy.zh ? "自訂" : "Custom"),
                         ("all", Copy.zh ? "全部" : "All"),
                     ], id: \.0) { item in
                         Button { spendPreset = item.0; spendFocus = "" } label: {
@@ -241,6 +307,15 @@ struct ReportDetail: View {
             .background(Ink.elevated)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 16)
+            if spendPreset == "custom" {
+                HStack(spacing: 8) {
+                    TextField(Copy.zh ? "由 (YYYY-MM-DD)" : "From (YYYY-MM-DD)", text: $spendFrom)
+                        .textFieldStyle(.roundedBorder)
+                    TextField(Copy.zh ? "至" : "To", text: $spendTo)
+                        .textFieldStyle(.roundedBorder)
+                }
+                .padding(.horizontal, 16)
+            }
             Card {
                 spendStat(Copy.zh ? "收入" : "Income", Copy.money(income, "HKD"), Ink.income)
                 Hairline()
@@ -309,6 +384,12 @@ struct ReportDetail: View {
                 }
             }
         }
+    }
+    private func spendShare(_ amount: Double, _ total: Double) -> String {
+        guard total > 0.005 else { return "—" }
+        let pct = amount / total
+        if pct < 0.005 { return Copy.zh ? "很少" : "tiny" }
+        return String(format: "%.0f%%", pct * 100)
     }
     private func spendStat(_ label: String, _ value: String, _ tone: Color) -> some View {
         HStack {
@@ -383,6 +464,11 @@ struct ReportDetail: View {
         case "year": return ("\(year)-01-01", "\(year)-12-31")
         case "lastYear": return ("\(year - 1)-01-01", "\(year - 1)-12-31")
         case "all": return ("", "")
+        case "custom":
+            let a = spendFrom.trimmingCharacters(in: .whitespaces)
+            let b = spendTo.trimmingCharacters(in: .whitespaces)
+            if a.count >= 10, b.count >= 10 { return (String(a.prefix(10)), String(b.prefix(10))) }
+            return ReportSeriesCalc.bounds(preset: "custom", today: today, customFrom: spendFrom, customTo: spendTo)
         default:
             let key = String(today.prefix(7))
             return (key + "-01", key + "-31")
@@ -573,19 +659,32 @@ struct ReportDetail: View {
         ReportSeriesCalc.contains(date, bounds)
     }
     private var trends: some View {
-        let months = (0..<trendWindow).reversed().compactMap { offset -> (String, Double, Double, Double)? in
+        let months = (0..<trendWindow).reversed().compactMap { offset -> (String, String, Double, Double, Double)? in
             let cal = Calendar.current
             guard let date = cal.date(byAdding: .month, value: -offset, to: Date()) else { return nil }
             let key = TodayPage.monthKey(date)
             let income = book.income(in: key)
             let spent = book.spent(in: key)
-            return (String(key.suffix(2)), income, spent, income - spent)
+            return (key, String(key.suffix(2)), income, spent, income - spent)
         }
-        let last = months.last?.2 ?? 0
-        let avg = months.isEmpty ? 0 : months.reduce(0) { $0 + $1.2 } / Double(months.count)
-        let lastInc = months.last?.1 ?? 0
+        let chartRows = months.map { ($0.1, $0.2, $0.3, $0.4) }
+        let last = months.last?.3 ?? 0
+        let avg = months.isEmpty ? 0 : months.reduce(0) { $0 + $1.3 } / Double(months.count)
+        let lastInc = months.last?.2 ?? 0
         let rate: Double? = lastInc > 0 ? (lastInc - last) / lastInc : nil
+        let half = max(1, months.count / 2)
+        let firstHalf = months.prefix(half)
+        let secondHalf = months.suffix(half)
+        let avg1 = firstHalf.isEmpty ? 0 : firstHalf.reduce(0) { $0 + $1.3 } / Double(firstHalf.count)
+        let avg2 = secondHalf.isEmpty ? 0 : secondHalf.reduce(0) { $0 + $1.3 } / Double(secondHalf.count)
+        let growth = avg1 > 0 ? (avg2 - avg1) / avg1 : 0
+        let pick = trendPick.isEmpty ? (months.last?.0 ?? "") : trendPick
+        let pickSpent = months.first { $0.0 == pick }?.3 ?? last
+        let movers = trendMovers(first: Array(firstHalf.map(\.0)), second: Array(secondHalf.map(\.0)))
+        let peak = trendPeakDay(month: pick.isEmpty ? TodayPage.monthKey(Date()) : pick)
         return VStack(alignment: .leading, spacing: 12) {
+            Text(Copy.zh ? "月開支走勢；點月份睇分類。下半段對上半段係窗口變化。" : "Monthly spend trend. Tap a month for categories. Window change compares second half to first.")
+                .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 16)
             HStack(spacing: 8) {
                 ForEach([3, 6, 12], id: \.self) { n in
                     Button { trendWindow = n } label: {
@@ -601,11 +700,120 @@ struct ReportDetail: View {
                 }
             }
             .padding(.horizontal, 16)
-            Card { TrendChart(rows: months).frame(height: 220).padding(16) }
-            statLine(Copy.zh ? "最近一個月" : "Latest month", Copy.money(last, "HKD"), Ink.foreground)
-            statLine(Copy.zh ? "平均開支" : "Average spend", Copy.money(avg, "HKD"), Ink.muted)
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                miniStat(Copy.zh ? "平均開支" : "Avg spend", Copy.money(avg, "HKD"), Ink.foreground)
+                miniStat(Copy.zh ? "最近一個月" : "Latest month", Copy.money(last, "HKD"), Ink.foreground)
+                miniStat(Copy.zh ? "窗口變化" : "Window change", String(format: "%@%.0f%%", growth >= 0 ? "+" : "−", abs(growth) * 100), growth <= 0 ? Ink.income : Ink.expense)
+                miniStat(Copy.zh ? "高峰日" : "Peak day", peak.0.isEmpty ? "—" : "\(peak.0.suffix(5)) · \(Copy.money(peak.1, "HKD"))", Ink.muted)
+            }
+            .padding(.horizontal, 16)
+            Card { TrendChart(rows: chartRows).frame(height: 220).padding(16) }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(months, id: \.0) { row in
+                        Button { trendPick = row.0 } label: {
+                            Text(row.1)
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(pick == row.0 ? Color.white : Ink.foreground)
+                                .padding(.horizontal, 10)
+                                .frame(height: 32)
+                                .background(pick == row.0 ? Ink.accent : Ink.elevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+            if !pick.isEmpty {
+                Text((Copy.zh ? "\(pick) 開支 " : "\(pick) spend ") + Copy.money(pickSpent, "HKD"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, 20)
+                let pickCats = trendCategoryTotals(from: pick + "-01", to: pick + "-31").prefix(5)
+                Card {
+                    ForEach(Array(pickCats.enumerated()), id: \.offset) { index, row in
+                        if index > 0 { Hairline() }
+                        HStack {
+                            Text(row.0).foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text(Copy.money(row.1, "HKD")).monospacedDigit()
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 40)
+                    }
+                }
+            }
             statLine(Copy.zh ? "最近儲蓄率" : "Latest savings rate", rate.map { String(format: "%.0f%%", $0 * 100) } ?? "—", (rate ?? 0) >= 0 ? Ink.income : Ink.expense)
+            if !movers.isEmpty {
+                Text(Copy.zh ? "分類增減（窗口前後半）" : "Category movers (window halves)")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                Card {
+                    ForEach(Array(movers.enumerated()), id: \.offset) { index, row in
+                        if index > 0 { Hairline() }
+                        HStack {
+                            Text(row.name).foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text((row.delta >= 0 ? "+" : "−") + Copy.money(abs(row.delta), "HKD"))
+                                .foregroundStyle(row.delta > 0 ? Ink.expense : Ink.income)
+                                .monospacedDigit()
+                            Text(String(format: "%@%.0f%%", row.growth >= 0 ? "+" : "−", abs(row.growth) * 100))
+                                .font(.system(size: 12)).foregroundStyle(Ink.muted).frame(width: 52, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 44)
+                    }
+                }
+            }
         }
+    }
+    private struct TrendMover: Equatable {
+        var name: String
+        var delta: Double
+        var growth: Double
+    }
+    private func miniStat(_ label: String, _ value: String, _ tone: Color) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(label).font(.system(size: 11)).foregroundStyle(Ink.muted)
+            Text(value).font(.system(size: 15, weight: .semibold)).foregroundStyle(tone).monospacedDigit().lineLimit(1)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Ink.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+    private func trendCategoryTotals(from: String, to: String) -> [(String, Double)] {
+        var totals: [String: Double] = [:]
+        for tx in book.transactions where !tx.planned && tx.type == "expense" && tx.date >= from && tx.date <= to {
+            let id = tx.categoryId
+            let parent = book.categories.first { $0.id == id }?.parentId ?? ""
+            let key = parent.isEmpty ? id : parent
+            totals[key, default: 0] += book.toHKD(tx.amount, tx.currency)
+        }
+        return totals.sorted { $0.value > $1.value }.map { key, value in
+            let name = book.categories.first { $0.id == key }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "其他" : "Other")
+            return (name, value)
+        }
+    }
+    private func trendMovers(first: [String], second: [String]) -> [TrendMover] {
+        guard let f0 = first.first, let f1 = first.last, let s0 = second.first, let s1 = second.last else { return [] }
+        let prev = Dictionary(uniqueKeysWithValues: trendCategoryTotals(from: f0 + "-01", to: f1 + "-31"))
+        let now = Dictionary(uniqueKeysWithValues: trendCategoryTotals(from: s0 + "-01", to: s1 + "-31"))
+        let keys = Set(prev.keys).union(now.keys)
+        return keys.map { name -> TrendMover in
+            let a = prev[name] ?? 0
+            let b = now[name] ?? 0
+            let g = a > 0 ? (b - a) / a : (b > 0 ? 1 : 0)
+            return TrendMover(name: name, delta: b - a, growth: g)
+        }
+        .sorted { abs($0.delta) > abs($1.delta) }
+        .prefix(6)
+        .map { $0 }
+    }
+    private func trendPeakDay(month: String) -> (String, Double) {
+        var daily: [String: Double] = [:]
+        for tx in book.transactions where !tx.planned && tx.type == "expense" && tx.date.hasPrefix(month) {
+            daily[tx.date, default: 0] += book.toHKD(tx.amount, tx.currency)
+        }
+        guard let peak = daily.max(by: { $0.value < $1.value }) else { return ("", 0) }
+        return (peak.key, peak.value)
     }
     private func deltaLabel(_ p: Double?) -> String {
         guard let p else { return "—" }
@@ -780,25 +988,51 @@ struct ReportDetail: View {
         return last > 0 ? (thisY - last) / last : nil
     }
     private var balance: some View {
-        VStack(spacing: 12) {
+        let groups = Copy.groups
+        return VStack(spacing: 12) {
             Card {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 12)).foregroundStyle(Ink.muted)
                     Text(Copy.money(book.netWorth(), "HKD")).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
+                    Text(Copy.zh ? "點分類睇帳戶明細；自住物業預設唔入可動用。" : "Tap a group for account lines. Self-occupied property stays out of spendable by default.")
+                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(16)
             }
             Card {
-                ForEach(Array(Copy.groups.enumerated()), id: \.element) { index, group in
+                ForEach(Array(groups.enumerated()), id: \.offset) { index, group in
                     let rows = book.accounts.filter { Copy.groupFor($0.type) == group && $0.includeInNetWorth }
                     let total = rows.reduce(0) { $0 + book.toHKD($1.balance, $1.currency) }
                     if index > 0 { Hairline() }
-                    HStack {
-                        Text(Copy.groupTitle(group)).foregroundStyle(Ink.foreground)
-                        Spacer()
-                        Text(Copy.money(total, "HKD")).monospacedDigit()
+                    Button {
+                        balanceOpen = balanceOpen == group ? "" : group
+                    } label: {
+                        HStack {
+                            Text(Copy.groupTitle(group)).foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text(Copy.money(total, "HKD")).monospacedDigit().foregroundStyle(Ink.foreground)
+                            Image(systemName: balanceOpen == group ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 12)).foregroundStyle(Ink.faint)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 48)
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    .buttonStyle(PressStyle())
+                    if balanceOpen == group {
+                        ForEach(rows, id: \.id) { acc in
+                            HStack {
+                                Text(Copy.name(acc.name, acc.nameZh)).font(.system(size: 14)).foregroundStyle(Ink.muted)
+                                Spacer()
+                                Text(Copy.money(book.toHKD(acc.balance, acc.currency), "HKD"))
+                                    .font(.system(size: 14)).monospacedDigit().foregroundStyle(Ink.foreground)
+                            }
+                            .padding(.horizontal, 24).frame(minHeight: 36)
+                        }
+                        if rows.isEmpty {
+                            Text(Copy.zh ? "呢組未有帳戶" : "No accounts in this group")
+                                .font(.system(size: 13)).foregroundStyle(Ink.muted)
+                                .padding(.horizontal, 24).padding(.bottom, 8)
+                        }
+                    }
                 }
             }
         }

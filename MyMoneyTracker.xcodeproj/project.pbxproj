@@ -37,6 +37,7 @@
 		A1C000000000000000000062 /* TripViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000072 /* TripViews.swift */; };
 		A1C000000000000000000063 /* TripLinkParse.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000073 /* TripLinkParse.swift */; };
 		A1C000000000000000000064 /* MortgageCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000074 /* MortgageCalc.swift */; };
+		A1C000000000000000000065 /* QuoteFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000075 /* QuoteFetch.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -73,6 +74,7 @@
 		A1C000000000000000000072 /* TripViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TripViews.swift; sourceTree = "<group>"; };
 		A1C000000000000000000073 /* TripLinkParse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/TripLinkParse.swift; sourceTree = "<group>"; };
 		A1C000000000000000000074 /* MortgageCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/MortgageCalc.swift; sourceTree = "<group>"; };
+		A1C000000000000000000075 /* QuoteFetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/QuoteFetch.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -107,6 +109,7 @@
 				A1C000000000000000000072 /* TripViews.swift */,
 				A1C000000000000000000073 /* TripLinkParse.swift */,
 				A1C000000000000000000074 /* MortgageCalc.swift */,
+				A1C000000000000000000075 /* QuoteFetch.swift */,
 				A1C000000000000000000031 /* HoldingsCalc.swift */,
 				A1C000000000000000000032 /* ReportSeriesCalc.swift */,
 				A1C000000000000000000033 /* AppSettings.swift */,
@@ -227,6 +230,7 @@
 				A1C000000000000000000062 /* TripViews.swift in Sources */,
 				A1C000000000000000000063 /* TripLinkParse.swift in Sources */,
 				A1C000000000000000000064 /* MortgageCalc.swift in Sources */,
+				A1C000000000000000000065 /* QuoteFetch.swift in Sources */,
 				A1C000000000000000000021 /* HoldingsCalc.swift in Sources */,
 				A1C000000000000000000022 /* ReportSeriesCalc.swift in Sources */,
 				A1C000000000000000000023 /* AppSettings.swift in Sources */,
