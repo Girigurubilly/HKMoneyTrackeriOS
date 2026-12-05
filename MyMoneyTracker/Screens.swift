@@ -116,51 +116,61 @@ struct TodayPage: View {
     @EnvironmentObject private var book: Book
     @Binding var adding: Bool
     @State private var month = Self.monthKey(Date())
+    @State private var day = Self.dayKey(Date())
     @State private var query = ""
     var body: some View {
+        let _ = book.localeTick
         NavigationStack {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                PageTitle(title: monthTitle, trailing: AnyView(HStack(spacing: 4) {
-                    Button { book.flipLocale() } label: { Text(Copy.zh ? "繁" : "EN").font(.system(size: 15, weight: .bold)).frame(width: 44, height: 44) }
-                    Button { adding = true } label: { Image(systemName: "plus").font(.system(size: 22)).frame(width: 44, height: 44) }
-                }.foregroundStyle(Ink.accent)))
-                HStack {
-                    Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                    Spacer()
-                    Button { month = Self.monthKey(Date()) } label: { Text(Copy.zh ? "今天" : "Today").font(.system(size: 15, weight: .bold)) }
-                        .disabled(month == Self.monthKey(Date()))
-                    Spacer()
-                    Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                }
-                .foregroundStyle(Ink.accent)
-                .padding(.horizontal, 8)
-                summary
-                if let trip = activeTrip { tripCard(trip) }
-                TextField(Copy.zh ? "搜尋" : "Search", text: $query)
-                    .padding(12)
-                    .background(Ink.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 16)
-                ForEach(grouped.keys.sorted(by: >), id: \.self) { day in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(day).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20).padding(.bottom, 6)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    PageTitle(title: monthTitle, trailing: AnyView(HStack(spacing: 4) {
+                        Button { book.flipLocale() } label: { Text(Copy.zh ? "繁" : "EN").font(.system(size: 15, weight: .bold)).frame(width: 44, height: 44) }
+                        Button { adding = true } label: { Image(systemName: "plus").font(.system(size: 22)).frame(width: 44, height: 44) }
+                    }.foregroundStyle(Ink.accent)))
+                    HStack {
+                        Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                        Spacer()
+                        Button {
+                            month = Self.monthKey(Date())
+                            day = Self.dayKey(Date())
+                        } label: { Text(Copy.zh ? "今天" : "Today").font(.system(size: 15, weight: .bold)) }
+                        Spacer()
+                        Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+                    }
+                    .foregroundStyle(Ink.accent)
+                    .padding(.horizontal, 8)
+                    Card {
+                        MonthCalendar(month: month, selected: day, marks: marks) { picked in
+                            day = picked
+                            month = String(picked.prefix(7))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 10)
+                    }
+                    summary
+                    if let trip = activeTrip { tripCard(trip) }
+                    TextField(Copy.zh ? "搜尋" : "Search", text: $query)
+                        .padding(12)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 16)
+                    if dayRows.isEmpty {
+                        Text(Copy.zh ? "這日未有交易" : "Nothing on this day")
+                            .font(.system(size: 14)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                    } else {
                         Card {
-                            let rows = grouped[day] ?? []
-                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, tx in
+                            ForEach(Array(dayRows.enumerated()), id: \.element.id) { index, tx in
                                 if index > 0 { Hairline() }
-                                NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }
-                                    .buttonStyle(PressStyle())
+                                NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
                             }
                         }
                     }
                 }
+                .padding(.bottom, 24)
             }
-            .padding(.bottom, 24)
+            .background(Ink.background)
+            .toolbar(.hidden, for: .navigationBar)
         }
-        .background(Ink.background)
-        }
-        .background(Ink.background)
     }
 
     private var summary: some View {
@@ -198,13 +208,16 @@ struct TodayPage: View {
         let today = Self.dayKey(Date())
         return book.trips.first { !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end }
     }
-    private var grouped: [String: [Txn]] {
+    private var marks: Set<String> {
+        Set(book.transactions.filter { !$0.planned && $0.date.hasPrefix(month) }.map(\.date))
+    }
+    private var dayRows: [Txn] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return Dictionary(grouping: book.transactions.filter { tx in
-            guard !tx.planned, tx.date.hasPrefix(month) else { return false }
+        return book.transactions.filter { tx in
+            guard !tx.planned, tx.date == day else { return false }
             if q.isEmpty { return true }
             return tx.note.lowercased().contains(q) || tx.payee.lowercased().contains(q) || tx.payeeZh.lowercased().contains(q)
-        }, by: \.date)
+        }
     }
     private var monthTitle: String {
         let parts = month.split(separator: "-")
@@ -218,6 +231,7 @@ struct TodayPage: View {
         let cal = Calendar.current
         guard let date = cal.date(from: c), let next = cal.date(byAdding: .month, value: delta, to: date) else { return }
         month = Self.monthKey(next)
+        day = Self.dayKey(next)
     }
     static func monthKey(_ date: Date) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM"; return f.string(from: date)
@@ -264,7 +278,12 @@ struct TxDetail: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                PageTitle(title: Copy.zh ? "交易" : "Transaction")
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
+                    Text(Copy.zh ? "交易" : "Transaction").font(.system(size: 20, weight: .bold))
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
                 Card {
                     line(Copy.zh ? "金額" : "Amount", Copy.money(tx.amount, tx.currency))
                     Hairline(); line(Copy.zh ? "日期" : "Date", tx.date)
@@ -280,7 +299,8 @@ struct TxDetail: View {
             }
         }
         .background(Ink.background)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
     }
     private func line(_ k: String, _ v: String) -> some View {
         HStack { Text(k).foregroundStyle(Ink.muted); Spacer(); Text(v).foregroundStyle(Ink.foreground) }.padding(16)
@@ -362,40 +382,55 @@ struct NewAccountSheet: View {
     @State private var name = ""
     @State private var type = "current"
     @State private var currency = "HKD"
-    @State private var balance = ""
+    @State private var balance = "0"
     private let types = [("current", "往來", "Current"), ("savings", "儲蓄", "Savings"), ("credit", "信用卡", "Credit"), ("investment", "投資", "Investment"), ("property", "物業", "Property"), ("other_asset", "其他", "Other")]
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            HStack {
+                Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
+                Spacer()
+                Text(Copy.zh ? "新帳戶" : "New account").font(.system(size: 17, weight: .semibold))
+                Spacer()
+                Button(Copy.zh ? "加入" : "Add") {
+                    book.addAccount(name: name.isEmpty ? (Copy.zh ? "帳戶" : "Account") : name, type: type, currency: currency, balance: PadMath.resolve(balance))
+                    dismiss()
+                }.foregroundStyle(Ink.accent)
+            }
+            .padding(16)
+            .background(Ink.elevated)
             ScrollView {
-                VStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     Card {
                         TextField(Copy.zh ? "名稱" : "Name", text: $name).padding(16)
-                        Hairline()
-                        Picker(Copy.zh ? "類型" : "Type", selection: $type) {
-                            ForEach(types, id: \.0) { Text(Copy.zh ? $0.1 : $0.2).tag($0.0) }
-                        }.padding(.horizontal, 16).frame(minHeight: 48)
-                        Hairline()
-                        Picker(Copy.zh ? "貨幣" : "Currency", selection: $currency) {
-                            ForEach(["HKD", "USD", "CNY", "JPY", "EUR", "GBP"], id: \.self) { Text($0).tag($0) }
-                        }.padding(.horizontal, 16).frame(minHeight: 48)
-                        Hairline()
-                        TextField(Copy.zh ? "結餘" : "Balance", text: $balance).keyboardType(.decimalPad).padding(16)
                     }
-                }.padding(.top, 12)
-            }
-            .background(Ink.background)
-            .navigationTitle(Copy.zh ? "新帳戶" : "New account")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Copy.zh ? "加入" : "Add") {
-                        book.addAccount(name: name.isEmpty ? (Copy.zh ? "帳戶" : "Account") : name, type: type, currency: currency, balance: Double(balance.replacingOccurrences(of: ",", with: "")) ?? 0)
-                        dismiss()
+                    Text(Copy.zh ? "類型" : "Type").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                    Card {
+                        ForEach(types, id: \.0) { item in
+                            Button { type = item.0 } label: {
+                                HStack {
+                                    Text(Copy.zh ? item.1 : item.2).foregroundStyle(Ink.foreground)
+                                    Spacer()
+                                    if type == item.0 { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
+                                }
+                                .padding(.horizontal, 16).frame(minHeight: 48)
+                            }
+                            .buttonStyle(PressStyle())
+                        }
                     }
+                    Text(Copy.money(PadMath.resolve(balance), currency))
+                        .font(.system(size: 32, weight: .bold, design: .rounded))
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .padding(.horizontal, 20)
                 }
             }
+            AmountKeypad(value: $balance, currency: currency, onCurrencyTap: { cycleCurrency() }, short: true)
         }
+        .background(Ink.background)
+    }
+    private func cycleCurrency() {
+        let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP"]
+        guard let i = codes.firstIndex(of: currency) else { currency = "HKD"; return }
+        currency = codes[(i + 1) % codes.count]
     }
 }
 
@@ -419,9 +454,12 @@ struct BudgetPage: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(Copy.zh ? "本月尚餘" : "Left this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
                         Text(Copy.money(book.monthCap - spent, "HKD")).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
-                        Button(Copy.zh ? "預算 \(Copy.money(book.monthCap, "HKD"))" : "Cap \(Copy.money(book.monthCap, "HKD"))") { editingCap = true }
+                        Button(Copy.zh ? "預算 \(Copy.money(book.monthCap, "HKD"))" : "Cap \(Copy.money(book.monthCap, "HKD"))") {
+                            capText = book.monthCap == 0 ? "0" : String(format: "%g", book.monthCap)
+                            editingCap = true
+                        }
                             .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
-                        ProgressView(value: min(1, book.monthCap > 0 ? spent / book.monthCap : 0)).tint(spent > book.monthCap && book.monthCap > 0 ? Ink.expense : Ink.income)
+                        Track(value: book.monthCap > 0 ? spent / book.monthCap : 0, tint: book.monthCap > 0 && spent > book.monthCap ? Ink.expense : Ink.income)
                     }
                     .padding(16)
                 }
@@ -439,7 +477,7 @@ struct BudgetPage: View {
                                 Spacer()
                                 Text(Copy.money(book.spent(in: month, category: cap.categoryId), "HKD")).foregroundStyle(Ink.muted).monospacedDigit()
                             }
-                            ProgressView(value: min(1, cap.monthly > 0 ? book.spent(in: month, category: cap.categoryId) / cap.monthly : 0)).tint(Ink.accent)
+                            Track(value: cap.monthly > 0 ? book.spent(in: month, category: cap.categoryId) / cap.monthly : 0)
                             Text(Copy.money(cap.monthly, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                         }
                         .padding(16)
@@ -449,10 +487,28 @@ struct BudgetPage: View {
             .padding(.bottom, 24)
         }
         .background(Ink.background)
-        .alert(Copy.zh ? "本月預算" : "Monthly cap", isPresented: $editingCap) {
-            TextField("HKD", text: $capText).keyboardType(.decimalPad)
-            Button(Copy.zh ? "儲存" : "Save") { book.setMonthCap(Double(capText.replacingOccurrences(of: ",", with: "")) ?? book.monthCap) }
-            Button(Copy.zh ? "取消" : "Cancel", role: .cancel) {}
+        .overlay {
+            if editingCap {
+                VStack {
+                    Spacer()
+                    VStack(spacing: 8) {
+                        HStack {
+                            Button(Copy.zh ? "取消" : "Cancel") { editingCap = false }.foregroundStyle(Ink.muted)
+                            Spacer()
+                            Text(Copy.money(PadMath.resolve(capText), "HKD")).font(.system(size: 22, weight: .bold, design: .rounded)).monospacedDigit()
+                            Spacer()
+                            Button(Copy.zh ? "儲存" : "Save") {
+                                book.setMonthCap(PadMath.resolve(capText))
+                                editingCap = false
+                            }.foregroundStyle(Ink.accent)
+                        }
+                        .padding(.horizontal, 16)
+                        AmountKeypad(value: $capText, currency: "HKD", onCurrencyTap: {}, short: false)
+                    }
+                    .background(Ink.background)
+                }
+                .background(Color.black.opacity(0.32).ignoresSafeArea())
+            }
         }
     }
     private func title(_ cap: Cap) -> String {

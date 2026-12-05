@@ -29,6 +29,7 @@ struct ReportsPage: View {
                 .padding(.bottom, 24)
             }
             .background(Ink.background)
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { id in
                 ReportDetail(id: id)
             }
@@ -56,12 +57,18 @@ struct ReportsPage: View {
 
 struct ReportDetail: View {
     @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
     var id: String
     private var month: String { TodayPage.monthKey(Date()) }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                PageTitle(title: title)
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
+                    Text(title).font(.system(size: 28, weight: .bold)).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
                 switch id {
                 case "spend": spend
                 case "flow": flow
@@ -74,7 +81,8 @@ struct ReportDetail: View {
             .padding(.bottom, 24)
         }
         .background(Ink.background)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
     }
     private var title: String {
         switch id {
@@ -136,13 +144,15 @@ struct ReportDetail: View {
         }
     }
     private var trends: some View {
-        let months = (0..<6).reversed().compactMap { offset -> (String, Double)? in
+        let months = (0..<6).reversed().compactMap { offset -> (String, Double, Double, Double)? in
             let cal = Calendar.current
             guard let date = cal.date(byAdding: .month, value: -offset, to: Date()) else { return nil }
             let key = TodayPage.monthKey(date)
-            return (String(key.suffix(2)), book.spent(in: key))
+            let income = book.income(in: key)
+            let spent = book.spent(in: key)
+            return (String(key.suffix(2)), income, spent, income - spent)
         }
-        return Card { Bars(rows: months).frame(height: 200).padding(16) }
+        return Card { TrendChart(rows: months).frame(height: 220).padding(16) }
     }
     private var compare: some View {
         let year = Calendar.current.component(.year, from: Date())
@@ -244,6 +254,40 @@ struct FlowRibbon: View {
     }
 }
 
+struct TrendChart: View {
+    var rows: [(String, Double, Double, Double)]
+    var body: some View {
+        Canvas { context, size in
+            let maxV = max(rows.map { max($0.1, $0.2, abs($0.3)) }.max() ?? 1, 1)
+            let plot = CGRect(x: 0, y: 8, width: size.width, height: size.height - 28)
+            var grid = Path()
+            for step in 1...3 {
+                let y = plot.minY + plot.height * CGFloat(step) / 4
+                grid.move(to: CGPoint(x: plot.minX, y: y))
+                grid.addLine(to: CGPoint(x: plot.maxX, y: y))
+            }
+            context.stroke(grid, with: .color(Ink.line), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            let slot = plot.width / CGFloat(max(rows.count, 1))
+            let bar = min(10, slot * 0.28)
+            var line = Path()
+            for (index, row) in rows.enumerated() {
+                let cx = plot.minX + slot * (CGFloat(index) + 0.5)
+                func barRect(_ value: Double, _ dx: CGFloat) -> CGRect {
+                    let h = plot.height * CGFloat(value / maxV)
+                    return CGRect(x: cx + dx, y: plot.maxY - h, width: bar, height: max(2, h))
+                }
+                context.fill(Path(roundedRect: barRect(row.1, -bar - 1), cornerRadius: 3), with: .color(Ink.income))
+                context.fill(Path(roundedRect: barRect(row.2, 1), cornerRadius: 3), with: .color(Ink.expense))
+                let y = plot.maxY - plot.height * CGFloat(max(0, row.3) / maxV)
+                let p = CGPoint(x: cx, y: y)
+                if index == 0 { line.move(to: p) } else { line.addLine(to: p) }
+                context.draw(Text(row.0).font(.system(size: 11)).foregroundStyle(Ink.muted), at: CGPoint(x: cx, y: size.height - 8))
+            }
+            context.stroke(line, with: .color(Ink.accent), lineWidth: 2)
+        }
+    }
+}
+
 struct Bars: View {
     var rows: [(String, Double)]
     var body: some View {
@@ -330,6 +374,7 @@ struct MorePage: View {
                 .padding(.bottom, 24)
             }
             .background(Ink.background)
+            .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: String.self) { key in
                 MoreDetail(key: key)
             }
@@ -367,11 +412,17 @@ struct MorePage: View {
 
 struct MoreDetail: View {
     @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
     var key: String
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                PageTitle(title: title)
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
+                    Text(title).font(.system(size: 28, weight: .bold)).lineLimit(1)
+                    Spacer()
+                }
+                .padding(.horizontal, 8)
                 if key == "fx" {
                     Card {
                         ForEach(book.rates.keys.sorted(), id: \.self) { code in
@@ -388,7 +439,8 @@ struct MoreDetail: View {
             }.padding(.bottom, 24)
         }
         .background(Ink.background)
-        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(true)
+        .toolbar(.hidden, for: .navigationBar)
     }
     private var title: String {
         switch key {

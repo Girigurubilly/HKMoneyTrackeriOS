@@ -47,7 +47,7 @@ private final class Migrator: NSObject, WKScriptMessageHandler, WKNavigationDele
         let view = WKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = self
         web = view
-        view.load(URLRequest(url: URL(string: "https://girigurubilly.github.io/MoneyTracker/")!))
+        view.loadHTMLString("<html></html>", baseURL: URL(string: "https://girigurubilly.github.io/MoneyTracker/"))
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in self?.reply(nil) }
     }
 

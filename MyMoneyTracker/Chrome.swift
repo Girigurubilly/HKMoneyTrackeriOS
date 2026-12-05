@@ -38,8 +38,7 @@ enum PadTone { case num, op, fn }
 struct AmountKeypad: View {
     @Binding var value: String
     var currency: String
-    var currencies: [String]
-    var onCurrency: (String) -> Void
+    var onCurrencyTap: () -> Void
     var short: Bool
     private let keys: [[(String, PadTone, Int)]] = [
         [("+", .op, 1), ("1", .num, 1), ("2", .num, 1), ("3", .num, 1), ("CCY", .fn, 1)],
@@ -67,9 +66,7 @@ struct AmountKeypad: View {
     @ViewBuilder
     private func cell(_ title: String, _ tone: PadTone) -> some View {
         if title == "CCY" {
-            Menu {
-                ForEach(currencies, id: \.self) { c in Button(c) { onCurrency(c) } }
-            } label: { keyFace(currency, .fn) }
+            Button(action: onCurrencyTap) { keyFace(currency, .fn) }.buttonStyle(PressStyle())
         } else {
             Button { value = PadMath.apply(value, title) } label: { keyFace(title, tone) }
                 .buttonStyle(PressStyle())
@@ -112,6 +109,123 @@ struct Ring: View {
     }
 }
 
+struct Track: View {
+    var value: Double
+    var tint: Color = Ink.accent
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Ink.ring)
+                Capsule().fill(tint).frame(width: max(0, geo.size.width * min(1, max(0, value))))
+            }
+        }
+        .frame(height: 6)
+    }
+}
+
+struct MonthCalendar: View {
+    var month: String
+    var selected: String
+    var marks: Set<String>
+    var onPick: (String) -> Void
+    var body: some View {
+        let cells = Self.cells(month)
+        VStack(spacing: 2) {
+            HStack {
+                ForEach(Self.weekdays, id: \.self) { day in
+                    Text(day).font(.system(size: 12)).foregroundStyle(Ink.muted).frame(maxWidth: .infinity)
+                }
+            }
+            let rows = stride(from: 0, to: cells.count, by: 7).map { Array(cells[$0..<min($0 + 7, cells.count)]) }
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                HStack(spacing: 0) {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+                        if let iso = cell.iso, let day = cell.day {
+                            Button { onPick(iso) } label: {
+                                VStack(spacing: 2) {
+                                    Text("\(day)")
+                                        .font(.system(size: 15, weight: iso == selected || iso == Self.today ? .semibold : .regular))
+                                    Circle()
+                                        .fill(marks.contains(iso) ? (iso == selected ? Color.white : Ink.accent) : Color.clear)
+                                        .frame(width: 5, height: 5)
+                                }
+                                .foregroundStyle(iso == selected ? Color.white : iso == Self.today ? Ink.accent : Ink.foreground)
+                                .frame(width: 40, height: 44)
+                                .background(iso == selected ? Ink.accent : Color.clear)
+                                .clipShape(Circle())
+                            }
+                            .buttonStyle(PressStyle())
+                            .frame(maxWidth: .infinity)
+                        } else {
+                            Color.clear.frame(height: 44).frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    private static var today: String { TodayPage.dayKey(Date()) }
+    private static var weekdays: [String] { Copy.zh ? ["日", "一", "二", "三", "四", "五", "六"] : ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] }
+    private static func cells(_ month: String) -> [(iso: String?, day: Int?)] {
+        let parts = month.split(separator: "-")
+        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return [] }
+        let cal = Calendar.current
+        var comps = DateComponents()
+        comps.year = y
+        comps.month = m
+        comps.day = 1
+        guard let first = cal.date(from: comps) else { return [] }
+        let pad = cal.component(.weekday, from: first) - 1
+        let last = cal.range(of: .day, in: .month, for: first)?.count ?? 30
+        var out: [(String?, Int?)] = Array(repeating: (nil, nil), count: pad)
+        for day in 1...last { out.append((String(format: "%04d-%02d-%02d", y, m, day), day)) }
+        while out.count % 7 != 0 { out.append((nil, nil)) }
+        return out
+    }
+}
+
+struct ChoiceList: View {
+    var title: String
+    var options: [(String, String)]
+    var selected: String
+    var onPick: (String) -> Void
+    var onClose: () -> Void
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.32).ignoresSafeArea().onTapGesture(perform: onClose)
+            VStack(spacing: 0) {
+                HStack {
+                    Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.foreground)
+                    Spacer()
+                    Button(Copy.zh ? "關閉" : "Close", action: onClose).foregroundStyle(Ink.accent)
+                }
+                .padding(16)
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+                            Button { onPick(option.0) } label: {
+                                HStack {
+                                    Text(option.1).foregroundStyle(Ink.foreground)
+                                    Spacer()
+                                    if option.0 == selected { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
+                                }
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 48)
+                            }
+                            .buttonStyle(PressStyle())
+                            Hairline()
+                        }
+                    }
+                }
+            }
+            .frame(maxHeight: 420)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(16)
+        }
+    }
+}
+
 struct AddSheet: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
@@ -121,44 +235,47 @@ struct AddSheet: View {
     @State private var toAccountId = ""
     @State private var categoryId = ""
     @State private var note = ""
-    @State private var date = Date()
-    @State private var currency = "HKD"
+    @State private var day = TodayPage.dayKey(Date())
+    @State private var picking: String? = nil
 
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && geo.size.height >= 520
             let short = geo.size.height < 700
-            VStack(spacing: 0) {
-                header
-                if wide {
-                    HStack(spacing: 0) {
-                        ScrollView { form.padding(.vertical, 8) }
-                        AmountKeypad(value: $amount, currency: currency, currencies: Self.codes, onCurrency: { currency = $0 }, short: short)
-                            .frame(width: min(384, max(256, geo.size.width * 0.38)), alignment: .bottom)
-                            .frame(maxHeight: .infinity, alignment: .bottom)
-                            .overlay(alignment: .leading) { Ink.line.frame(width: 1) }
+            ZStack {
+                VStack(spacing: 0) {
+                    header
+                    if wide {
+                        HStack(spacing: 0) {
+                            ScrollView { form.padding(.vertical, 8) }
+                            pad(short)
+                                .frame(width: min(384, max(256, geo.size.width * 0.38)))
+                                .frame(maxHeight: .infinity, alignment: .bottom)
+                                .overlay(alignment: .leading) { Ink.line.frame(width: 1) }
+                        }
+                    } else {
+                        ScrollView { form.padding(.top, 8) }
+                        pad(short).overlay(alignment: .top) { Ink.line.frame(height: 1) }
                     }
-                } else {
-                    ScrollView { form.padding(.top, 8) }
-                    AmountKeypad(value: $amount, currency: currency, currencies: Self.codes, onCurrency: { currency = $0 }, short: short)
-                        .overlay(alignment: .top) { Ink.line.frame(height: 1) }
-                        .padding(.bottom, geo.safeAreaInsets.bottom > 0 ? 0 : 8)
                 }
+                .background(Ink.background)
+                if let picking { chooser(picking) }
             }
-            .background(Ink.background)
         }
         .onAppear {
             if accountId.isEmpty { accountId = book.accounts.first { !$0.hidden }?.id ?? "" }
-            currency = book.accounts.first { $0.id == accountId }?.currency ?? "HKD"
         }
+    }
+
+    private func pad(_ short: Bool) -> some View {
+        AmountKeypad(value: $amount, currency: currency, onCurrencyTap: { picking = "currency" }, short: short)
     }
 
     private var header: some View {
         HStack {
             Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
             Spacer()
-            Text(kind == "income" ? (Copy.zh ? "收入" : "Income") : kind == "transfer" ? (Copy.zh ? "轉帳" : "Transfer") : (Copy.zh ? "支出" : "Expense"))
-                .font(.system(size: 17, weight: .semibold))
+            Text(kindTitle).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.foreground)
             Spacer()
             Button(Copy.zh ? "儲存" : "Save") { save() }.disabled(!canSave).foregroundStyle(canSave ? Ink.accent : Ink.faint)
         }
@@ -168,20 +285,23 @@ struct AddSheet: View {
         .background(Ink.elevated)
     }
 
+    private var kindTitle: String {
+        kind == "income" ? (Copy.zh ? "收入" : "Income") : kind == "transfer" ? (Copy.zh ? "轉帳" : "Transfer") : (Copy.zh ? "支出" : "Expense")
+    }
     private var canSave: Bool { PadMath.resolve(amount) > 0 && !accountId.isEmpty && (kind != "transfer" || !toAccountId.isEmpty) }
+    private var currency: String { book.accounts.first { $0.id == accountId }?.currency ?? "HKD" }
 
     private var form: some View {
         VStack(alignment: .trailing, spacing: 12) {
             HStack(spacing: 0) {
                 ForEach(["expense", "income", "transfer"], id: \.self) { item in
-                    Button {
-                        kind = item
-                    } label: {
-                        Text(item == "expense" ? (Copy.zh ? "支出" : "Expense") : item == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "轉帳" : "Transfer"))
+                    Button { kind = item } label: {
+                        Text(label(item))
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(kind == item ? Ink.accent : Ink.muted)
                             .frame(maxWidth: .infinity)
-                            .padding(.vertical, 8)
+                            .padding(.vertical, 10)
+                            .background(kind == item ? Ink.accentSoft : Color.clear)
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -189,47 +309,35 @@ struct AddSheet: View {
             .background(Ink.elevated)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 16)
-            Text(shownAmount)
+            Text(Copy.money(PadMath.resolve(amount), currency))
                 .font(.system(size: 40, weight: .bold, design: .rounded))
                 .monospacedDigit()
-                .foregroundStyle(Ink.foreground)
+                .foregroundStyle(amount == "0" ? Ink.faint : Ink.foreground)
                 .padding(.horizontal, 20)
             Card {
-                row(Copy.zh ? "帳戶" : "Account") {
-                    Picker("", selection: $accountId) {
-                        ForEach(book.accounts.filter { !$0.hidden }) { a in
-                            Text(Copy.name(a.name, a.nameZh)).tag(a.id)
-                        }
-                    }
-                    .labelsHidden()
-                    .tint(Ink.accent)
-                }
+                line(Copy.zh ? "帳戶" : "Account", accountName(accountId)) { picking = "account" }
                 Hairline()
                 if kind == "transfer" {
-                    row(Copy.zh ? "轉去" : "To") {
-                        Picker("", selection: $toAccountId) {
-                            Text(Copy.zh ? "選擇" : "Choose").tag("")
-                            ForEach(book.accounts.filter { !$0.hidden && $0.id != accountId }) { a in
-                                Text(Copy.name(a.name, a.nameZh)).tag(a.id)
-                            }
-                        }.labelsHidden().tint(Ink.accent)
-                    }
+                    line(Copy.zh ? "轉去" : "To", accountName(toAccountId)) { picking = "to" }
                 } else {
-                    row(Copy.zh ? "分類" : "Category") {
-                        Picker("", selection: $categoryId) {
-                            Text(Copy.zh ? "無" : "None").tag("")
-                            ForEach(cats) { c in Text(Copy.name(c.name, c.nameZh)).tag(c.id) }
-                        }.labelsHidden().tint(Ink.accent)
-                    }
+                    line(Copy.zh ? "分類" : "Category", categoryName) { picking = "category" }
                 }
                 Hairline()
-                row(Copy.zh ? "日期" : "Date") {
-                    DatePicker("", selection: $date, displayedComponents: .date).labelsHidden().tint(Ink.accent)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(Copy.zh ? "日期" : "Date").foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Text(day).foregroundStyle(Ink.accent).monospacedDigit()
+                    }
+                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: [], onPick: { day = $0 })
                 }
+                .padding(16)
                 Hairline()
                 HStack {
                     Text(Copy.zh ? "備註" : "Note").foregroundStyle(Ink.foreground)
-                    TextField(Copy.zh ? "可留空" : "Optional", text: $note).multilineTextAlignment(.trailing)
+                    TextField("", text: $note, prompt: Text(Copy.zh ? "可留空" : "Optional").foregroundStyle(Ink.faint))
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(Ink.foreground)
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 48)
@@ -237,29 +345,69 @@ struct AddSheet: View {
         }
     }
 
-    private var shownAmount: String {
-        let ccy = book.accounts.first { $0.id == accountId }?.currency ?? currency
-        return Copy.money(PadMath.resolve(amount), ccy)
+    private func line(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title).foregroundStyle(Ink.foreground)
+                Spacer()
+                Text(value).foregroundStyle(value == (Copy.zh ? "選擇" : "Choose") ? Ink.faint : Ink.accent)
+                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 48)
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func chooser(_ which: String) -> some View {
+        let title: String
+        let options: [(String, String)]
+        let selected: String
+        switch which {
+        case "to":
+            title = Copy.zh ? "轉去" : "To"
+            options = book.accounts.filter { !$0.hidden && $0.id != accountId }.map { ($0.id, Copy.name($0.name, $0.nameZh)) }
+            selected = toAccountId
+        case "category":
+            title = Copy.zh ? "分類" : "Category"
+            options = [( "", Copy.zh ? "無" : "None" )] + cats.map { ($0.id, Copy.name($0.name, $0.nameZh)) }
+            selected = categoryId
+        case "currency":
+            title = Copy.zh ? "貨幣" : "Currency"
+            options = Self.codes.map { ($0, $0) }
+            selected = currency
+        default:
+            title = Copy.zh ? "帳戶" : "Account"
+            options = book.accounts.filter { !$0.hidden }.map { ($0.id, Copy.name($0.name, $0.nameZh)) }
+            selected = accountId
+        }
+        return ChoiceList(title: title, options: options, selected: selected, onPick: { id in
+            if which == "to" { toAccountId = id }
+            else if which == "category" { categoryId = id }
+            else if which == "currency" { /* display only; amount uses the account currency */ }
+            else { accountId = id }
+            picking = nil
+        }, onClose: { picking = nil })
+    }
+
+    private func accountName(_ id: String) -> String {
+        guard let account = book.accounts.first(where: { $0.id == id }) else { return Copy.zh ? "選擇" : "Choose" }
+        return Copy.name(account.name, account.nameZh)
+    }
+    private var categoryName: String {
+        guard let cat = book.categories.first(where: { $0.id == categoryId }) else { return Copy.zh ? "選擇" : "Choose" }
+        return Copy.name(cat.name, cat.nameZh)
     }
     private var cats: [Cat] {
         let all = book.categories.filter { $0.parentId.isEmpty }
         let filtered = all.filter { kind == "income" ? $0.kind != "expense" : $0.kind != "income" }
         return filtered.isEmpty ? all : filtered
     }
-    private func row<V: View>(_ title: String, @ViewBuilder _ value: () -> V) -> some View {
-        HStack {
-            Text(title).foregroundStyle(Ink.foreground)
-            Spacer()
-            value()
-        }
-        .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+    private func label(_ item: String) -> String {
+        item == "expense" ? (Copy.zh ? "支出" : "Expense") : item == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "轉帳" : "Transfer")
     }
     private func save() {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: f.string(from: date), note: note)
+        book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note)
         dismiss()
     }
     private static let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP", "TWD", "SGD", "AUD", "CAD"]
