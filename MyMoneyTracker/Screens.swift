@@ -1214,7 +1214,11 @@ struct BudgetPage: View {
         }
         .background(Ink.background)
         .sheet(isPresented: $addingBudget) { AddBudgetSheet() }
-        .sheet(item: $newRecord) { pick in RecordEdit(storeKey: pick.id, rowId: nil) }
+        .sheet(item: $newRecord) { pick in
+            if pick.id == "recurring" { RegularComposerSheet(rowId: nil) }
+            else if pick.id == "adhocBudgets" { AdhocComposerSheet(rowId: nil, lockMonth: TodayPage.monthKey(Date())) }
+            else { RecordEdit(storeKey: pick.id, rowId: nil) }
+        }
         .overlay {
             if editingCap {
                 VStack {

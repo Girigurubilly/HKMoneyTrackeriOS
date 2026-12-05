@@ -31,3 +31,8 @@ Shortcuts 可以用：
 更多 → 外觀：主題、字級、標準／長輩／兒童模式。  
 更多 → 保安：Face ID／裝置密碼鎖定 App（原生 LocalAuthentication，唔開網頁）。  
 持倉同價格報表用 SwiftUI，唔再係純 RecordBrowser。
+
+
+## 記一筆／一次性／固定收支
+
+輸入畫面跟網頁 Composer：先揀分類（費用／收入／轉帳／批量輸入），再係帳戶＋分類路徑＋金額、日期時間＋已付、底部 keypad。一次性同固定收支唔再用通用 RecordEdit。

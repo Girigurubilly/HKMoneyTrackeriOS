@@ -208,8 +208,8 @@ struct RegularsBoard: View {
             group(Copy.zh ? "支出" : "Expense", rows.filter { ($0["type"] as? String) != "income" && ($0["type"] as? String) != "transfer" })
             group(Copy.zh ? "轉帳" : "Transfer", rows.filter { ($0["type"] as? String) == "transfer" })
         }
-        .sheet(isPresented: $creating) { RecordEdit(storeKey: "recurring", rowId: nil) }
-        .sheet(item: $editing) { pick in RecordEdit(storeKey: "recurring", rowId: pick.id) }
+        .sheet(isPresented: $creating) { RegularComposerSheet(rowId: nil) }
+        .sheet(item: $editing) { pick in RegularComposerSheet(rowId: pick.id) }
     }
     private func group(_ title: String, _ rows: [[String: Any]]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -278,8 +278,8 @@ struct AdhocBoard: View {
             bucket(Copy.zh ? "之後" : "Later", rows.filter { when($0) > month + "-31" && $0["paidOn"] == nil })
             bucket(Copy.zh ? "已處理" : "Done", rows.filter { $0["paidOn"] != nil || when($0) < month + "-01" })
         }
-        .sheet(isPresented: $creating) { RecordEdit(storeKey: "adhocBudgets", rowId: nil) }
-        .sheet(item: $editing) { pick in RecordEdit(storeKey: "adhocBudgets", rowId: pick.id) }
+        .sheet(isPresented: $creating) { AdhocComposerSheet(rowId: nil, lockMonth: TodayPage.monthKey(Date())) }
+        .sheet(item: $editing) { pick in AdhocComposerSheet(rowId: pick.id, lockMonth: TodayPage.monthKey(Date())) }
     }
     private func bucket(_ title: String, _ rows: [[String: Any]]) -> some View {
         VStack(alignment: .leading, spacing: 6) {

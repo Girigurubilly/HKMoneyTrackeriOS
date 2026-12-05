@@ -229,356 +229,249 @@ struct ChoiceList: View {
 struct AddSheet: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var settings = AppSettings.shared
+
     @State private var kind = "expense"
-    @State private var amount = "0"
+    @State private var amount = ""
+    @State private var currency = "HKD"
     @State private var accountId = ""
     @State private var toAccountId = ""
     @State private var categoryId = ""
     @State private var note = ""
     @State private var day = TodayPage.dayKey(Date())
-    @State private var picking: String? = nil
-    @State private var showDate = false
-    @State private var extra = ""
+    @State private var time = clockNow()
+    @State private var paid = true
     @State private var tripId = ""
     @State private var adhoc = false
-    @State private var paid = true
+    @State private var housing = false
+    @State private var doSplit = false
     @State private var principal = ""
     @State private var interest = ""
-    @State private var doSplit = false
+    @State private var destAmount = ""
+    @State private var amountField = "amount"
+    @State private var extra = ""
+    @State private var pickCat = true
+    @State private var pickAccount = false
+    @State private var pickTo = false
+    @State private var pickCurrency = false
+    @State private var pickTrip = false
+    @State private var showBulk = false
     @State private var seeded = false
 
+    private var kid: Bool { settings.accessMode == .kid }
+
     var body: some View {
-        GeometryReader { geo in
-            let wide = geo.size.width >= 640 && geo.size.height >= 520
-            let short = geo.size.height < 700
-            ZStack {
-                VStack(spacing: 0) {
-                    header
-                    if wide {
-                        HStack(spacing: 0) {
-                            ScrollView { form.padding(.vertical, 8) }
-                            pad(short)
-                                .frame(width: min(384, max(256, geo.size.width * 0.38)))
-                                .frame(maxHeight: .infinity, alignment: .bottom)
-                                .overlay(alignment: .leading) { Ink.line.frame(width: 1) }
-                        }
-                    } else {
-                        ScrollView { form.padding(.top, 8) }
-                        pad(short).overlay(alignment: .top) { Ink.line.frame(height: 1) }
-                    }
-                }
-                .background(Ink.background)
-                if picking == "category" {
-                    categoryPage
-                } else if let picking { chooser(picking) }
+        let _ = book.localeTick
+        ZStack {
+            if pickCat && kind != "transfer" && kind != "miles" {
+                CategoryPickPage(
+                    kind: kind == "income" ? "income" : "expense",
+                    selectedId: $categoryId,
+                    txKind: $kind,
+                    includeBulk: !kid,
+                    onBulk: { showBulk = true },
+                    onCancel: { dismiss() },
+                    onPicked: { _ in pickCat = false },
+                    showEdit: true
+                )
+            } else {
+                composer
             }
         }
-        .onAppear {
-            if !seeded, let draft = book.pendingAdd {
-                seeded = true
-                kind = draft.type
-                if !draft.amount.isEmpty { amount = draft.amount }
-                if !draft.note.isEmpty { note = draft.note }
-                if !draft.accountId.isEmpty { accountId = draft.accountId }
-                if !draft.date.isEmpty { day = draft.date }
-                paid = !draft.planned
-                book.pendingAdd = nil
-            }
-            if accountId.isEmpty {
-                if kind == "miles" {
-                    accountId = book.accounts.first { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }?.id ?? ""
-                } else {
-                    accountId = book.accounts.first { !$0.hidden && $0.type != "miles" && $0.currency != "MILES" }?.id
-                        ?? book.accounts.first { !$0.hidden }?.id ?? ""
-                }
-            }
+        .onAppear(perform: seed)
+        .sheet(isPresented: $showBulk) { BulkAddSheet() }
+        .sheet(isPresented: $pickAccount) { accountPicker($accountId, $pickAccount) }
+        .sheet(isPresented: $pickTo) { accountPicker($toAccountId, $pickTo) }
+        .sheet(isPresented: $pickCurrency) { currencyPicker }
+        .sheet(isPresented: $pickTrip) { tripPicker }
+        .onChange(of: kind) { _ in
+            if kind == "transfer" || kind == "miles" { pickCat = false }
+            else if categoryId.isEmpty { pickCat = true }
+            if kind == "income" { doSplit = false; adhoc = false }
         }
     }
 
-    private func pad(_ short: Bool) -> some View {
-        AmountKeypad(value: $amount, currency: currency, onCurrencyTap: { picking = "currency" }, short: short)
-    }
-
-    private var header: some View {
-        HStack {
-            Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
-            Spacer()
-            Menu {
-                Button(Copy.zh ? "支出" : "Expense") { kind = "expense"; doSplit = false }
-                Button(Copy.zh ? "收入" : "Income") { kind = "income"; doSplit = false }
-                Button(Copy.zh ? "轉帳" : "Transfer") { kind = "transfer"; doSplit = false }
-                Button(Copy.zh ? "里程" : "Miles") { kind = "miles"; doSplit = false }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(kindTitle).font(.system(size: 17, weight: .semibold))
-                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
-                }
-                .foregroundStyle(Ink.foreground)
+    private var composer: some View {
+        ComposerShellView(
+            header: ComposerHeaderBar(
+                center: AnyView(ComposerTypeMenu(kind: $kind, includeBulk: !kid, includeMiles: !kid, onBulk: { showBulk = true })),
+                onCancel: { dismiss() },
+                onSave: save
+            ),
+            keypad: AnyView(
+                AmountKeypad(value: activeAmount, currency: currency, onCurrencyTap: { pickCurrency = true }, short: false)
+            )
+        ) {
+            if kind == "transfer" {
+                ComposerAccountLine(label: Copy.zh ? "由" : "From", accountId: $accountId, onPick: { pickAccount = true }, amount: amount, currency: currency, amountActive: amountField == "amount", onAmount: { amountField = "amount" })
+                ComposerAccountLine(label: Copy.zh ? "到" : "To", accountId: $toAccountId, onPick: { pickTo = true }, amount: destAmount.isEmpty ? amount : destAmount, currency: currency, amountActive: amountField == "dest", onAmount: { amountField = "dest" })
+            } else if kind == "miles" {
+                ComposerAccountLine(label: Copy.zh ? "里程帳戶" : "Miles account", accountId: $accountId, onPick: { pickAccount = true }, amount: amount, currency: "MILES", amountActive: true, onAmount: { amountField = "amount" })
+            } else {
+                ComposerAccountLine(label: ComposerCopy.account, accountId: $accountId, onPick: { pickAccount = true })
+                ComposerCategoryAmountRow(categoryId: categoryId, amount: $amount, currency: currency, active: amountField == "amount", onCategory: { pickCat = true }, onAmount: { amountField = "amount" })
             }
-            Spacer()
-            Button(Copy.zh ? "儲存" : "Save") { save() }.disabled(!canSave).foregroundStyle(canSave ? Ink.accent : Ink.faint)
-        }
-        .font(.system(size: 17))
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background(Ink.elevated)
-    }
-
-    private var kindTitle: String {
-        if kind == "income" { return Copy.zh ? "收入" : "Income" }
-        if kind == "transfer" { return Copy.zh ? "轉帳" : "Transfer" }
-        if kind == "miles" { return Copy.zh ? "里程" : "Miles" }
-        return Copy.zh ? "支出" : "Expense"
-    }
-    private var canSave: Bool {
-        if doSplit { return (PadMath.resolve(principal) > 0 || PadMath.resolve(interest) > 0) && !accountId.isEmpty }
-        return PadMath.resolve(amount) > 0 && !accountId.isEmpty && (kind != "transfer" || !toAccountId.isEmpty)
-    }
-    private var currency: String { book.accounts.first { $0.id == accountId }?.currency ?? "HKD" }
-
-    private var form: some View {
-        VStack(alignment: .trailing, spacing: 12) {
+            ComposerDatePaidRow(day: $day, time: $time, paid: $paid, showTime: true)
             if doSplit {
                 HStack {
-                    VStack(alignment: .trailing) {
-                        Text(Copy.zh ? "本金" : "Principal").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        TextField("0", text: $principal).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                    }
-                    VStack(alignment: .trailing) {
-                        Text(Copy.zh ? "利息" : "Interest").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        TextField("0", text: $interest).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    Text(Copy.zh ? "本金" : "Principal").foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button { amountField = "principal" } label: {
+                        Text(displayAmount(principal, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "principal" ? Ink.accent : Ink.foreground).monospacedDigit()
                     }
                 }
-                .padding(.horizontal, 20)
-            } else {
-                Text(Copy.money(PadMath.resolve(amount), kind == "miles" ? "MILES" : currency))
-                    .font(.system(size: 40, weight: .bold, design: .rounded))
-                    .monospacedDigit()
-                    .foregroundStyle(amount == "0" ? Ink.faint : Ink.foreground)
-                    .padding(.horizontal, 20)
-            }
-            if !paid {
-                Text(Copy.zh ? "已排程：確認後先入帳。" : "Planned: will not post until you mark it posted.")
-                    .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
-            }
-            Card {
-                line(Copy.zh ? "帳戶" : "Account", accountName(accountId)) { picking = "account" }
-                if kind == "transfer" {
-                    Hairline()
-                    line(Copy.zh ? "轉去" : "To", accountName(toAccountId)) { picking = "to" }
-                } else {
-                    Hairline()
-                    Button { picking = "category" } label: {
-                        HStack(spacing: 10) {
-                            if let cat = book.categories.first(where: { $0.id == categoryId }) {
-                                ZStack {
-                                    Circle().fill(Color(red: 1, green: 0.925, blue: 0.925))
-                                    Image(systemName: CategoryGrid.symbol(for: cat, icon: book.categoryIcon(cat.id)))
-                                        .foregroundStyle(Ink.expense)
-                                }
-                                .frame(width: 32, height: 32)
-                            }
-                            Text(categoryId.isEmpty ? (Copy.zh ? "分類" : "Category") : categoryName)
-                                .foregroundStyle(categoryId.isEmpty ? Ink.faint : Ink.foreground)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 48)
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                HStack {
+                    Text(Copy.zh ? "利息" : "Interest").foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button { amountField = "interest" } label: {
+                        Text(displayAmount(interest, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "interest" ? Ink.accent : Ink.foreground).monospacedDigit()
                     }
-                    .buttonStyle(PressStyle())
                 }
-                Hairline()
-                Button { showDate.toggle() } label: {
-                    HStack {
-                        Text(Copy.zh ? "日期" : "Date").foregroundStyle(Ink.foreground)
-                        Spacer()
-                        Text(day).foregroundStyle(Ink.accent).monospacedDigit()
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(minHeight: 48)
-                }
-                .buttonStyle(PressStyle())
-                if showDate {
-                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: [], onPick: { picked in
-                        day = picked
-                        if tripId.isEmpty { tripId = book.trips.first { $0.start <= picked && picked <= $0.end }?.id ?? "" }
-                    })
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 8)
-                }
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
             }
-            if kind != "miles" || !note.isEmpty || extra == "note" || !paid || doSplit {
-                extraBar
-            }
+            ComposerExtraBar(
+                noteOn: extra == "note" || !note.isEmpty,
+                tripOn: !tripId.isEmpty || extra == "trip",
+                housingOn: housing,
+                splitOn: doSplit,
+                adhocOn: adhoc,
+                showTrip: kind != "miles",
+                showHousing: kind == "expense" || kind == "transfer",
+                showSplit: kind == "expense" || kind == "transfer",
+                showAdhoc: kind == "expense",
+                onNote: { extra = extra == "note" ? "" : "note" },
+                onTrip: { pickTrip = true },
+                onHousing: { housing.toggle() },
+                onSplit: { doSplit.toggle() },
+                onAdhoc: { adhoc.toggle() }
+            )
             if extra == "note" {
-                TextField(Copy.zh ? "備註" : "Note", text: $note)
-                    .padding(16)
-                    .background(Ink.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                TextField(ComposerCopy.notePayee, text: $note)
                     .padding(.horizontal, 16)
-            }
-            if extra == "trip" {
-                Menu {
-                    Button(Copy.zh ? "不連結" : "No trip") { tripId = "" }
-                    ForEach(book.trips) { trip in
-                        Button(Copy.name(trip.name, trip.nameZh)) { tripId = trip.id }
-                    }
-                } label: {
-                    HStack {
-                        Text(Copy.zh ? "旅程" : "Trip")
-                        Spacer()
-                        Text(book.trips.first { $0.id == tripId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "選擇" : "Choose")).foregroundStyle(Ink.accent)
-                    }
-                    .padding(16)
-                    .background(Ink.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .padding(.horizontal, 16)
-            }
-            if adhoc {
-                Text(Copy.zh ? "呢筆會計入一次性開支。" : "This will be marked as a one-off.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Ink.muted)
-                    .padding(.horizontal, 20)
+                    .frame(height: 48)
+                    .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
             }
         }
     }
 
-    private var extraBar: some View {
-        HStack {
-            extraButton("text.bubble", Copy.zh ? "備註" : "Note", extra == "note" || !note.isEmpty) { extra = extra == "note" ? "" : "note" }
-            extraButton(paid ? "checkmark.circle" : "clock", paid ? (Copy.zh ? "已入帳" : "Posted") : (Copy.zh ? "已排程" : "Planned"), !paid) { paid.toggle() }
-            if kind == "expense" || kind == "transfer" {
-                extraButton("house", Copy.zh ? "按揭拆分" : "Mortgage split", doSplit) {
-                    doSplit.toggle()
-                    if doSplit, principal.isEmpty, interest.isEmpty, amount != "0" { principal = amount }
+    private var activeAmount: Binding<String> {
+        Binding(
+            get: {
+                switch amountField {
+                case "dest": return destAmount
+                case "principal": return principal
+                case "interest": return interest
+                default: return amount
+                }
+            },
+            set: { v in
+                switch amountField {
+                case "dest": destAmount = v
+                case "principal": principal = v
+                case "interest": interest = v
+                default: amount = v
                 }
             }
-            if kind == "expense" {
-                extraButton("airplane", book.trips.first { $0.id == tripId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "旅程" : "Trip"), !tripId.isEmpty || extra == "trip") { extra = extra == "trip" ? "" : "trip" }
-                extraButton("sparkles", Copy.zh ? "一次性" : "One-off", adhoc) { adhoc.toggle() }
-            }
-        }
-        .padding(.vertical, 8)
-    }
-    private func extraButton(_ icon: String, _ title: String, _ on: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 18))
-                Text(title).font(.system(size: 11)).lineLimit(1)
-            }
-            .foregroundStyle(on ? Ink.accent : Ink.muted)
-            .frame(maxWidth: .infinity)
-            .frame(height: 52)
-        }
-        .buttonStyle(PressStyle())
-    }
-    private var categoryPage: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button(Copy.zh ? "完成" : "Done") { picking = nil }
-                    .foregroundStyle(Ink.accent)
-                    .frame(width: 64, alignment: .leading)
-                Spacer()
-                Text(Copy.zh ? "分類" : "Category").font(.system(size: 17, weight: .semibold))
-                Spacer()
-                Color.clear.frame(width: 64)
-            }
-            .padding(.horizontal, 16)
-            .frame(height: 52)
-            .background(Ink.elevated)
-            Hairline()
-            ScrollView {
-                CategoryGrid(kind: kind == "income" ? "income" : "expense", selected: $categoryId)
-                    .padding(.horizontal, 12)
-                    .padding(.top, 16)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Ink.background)
-        .onChange(of: categoryId) { _ in picking = nil }
+        )
     }
 
-    private func line(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                Text(title).foregroundStyle(Ink.foreground)
-                Spacer()
-                Text(value).foregroundStyle(value == (Copy.zh ? "選擇" : "Choose") ? Ink.faint : Ink.accent)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
+    private func seed() {
+        if !seeded, let draft = book.pendingAdd {
+            seeded = true
+            kind = draft.type
+            if !draft.amount.isEmpty { amount = draft.amount }
+            if !draft.note.isEmpty { note = draft.note; extra = "note" }
+            if !draft.accountId.isEmpty { accountId = draft.accountId }
+            if !draft.date.isEmpty { day = draft.date }
+            if !draft.currency.isEmpty { currency = draft.currency }
+            paid = !draft.planned
+            pickCat = kind != "transfer" && kind != "miles" && categoryId.isEmpty
+            book.pendingAdd = nil
+        }
+        if accountId.isEmpty {
+            if kind == "miles" {
+                accountId = book.accounts.first { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }?.id ?? ""
+            } else {
+                accountId = moneyAccounts(book, kid: kid).first?.id ?? book.accounts.first { !$0.hidden }?.id ?? ""
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 48)
         }
-        .buttonStyle(PressStyle())
+        if toAccountId.isEmpty {
+            toAccountId = book.accounts.first { $0.type == "mortgage" }?.id
+                ?? moneyAccounts(book).first { $0.id != accountId }?.id ?? ""
+        }
+        if let acc = book.accounts.first(where: { $0.id == accountId }), acc.currency != "MILES", kind != "miles" {
+            currency = acc.currency
+        }
     }
 
-    private func chooser(_ which: String) -> some View {
-        let title: String
-        let options: [(String, String)]
-        let selected: String
-        switch which {
-        case "to":
-            title = Copy.zh ? "轉去" : "To"
-            options = book.accounts.filter { !$0.hidden && $0.id != accountId }.map { ($0.id, Copy.name($0.name, $0.nameZh)) }
-            selected = toAccountId
-        case "category":
-            title = Copy.zh ? "分類" : "Category"
-            options = [( "", Copy.zh ? "無" : "None" )] + cats.map { ($0.id, Copy.name($0.name, $0.nameZh)) }
-            selected = categoryId
-        case "currency":
-            title = Copy.zh ? "貨幣" : "Currency"
-            options = Self.codes.map { ($0, $0) }
-            selected = currency
-        default:
-            title = Copy.zh ? "帳戶" : "Account"
-            options = book.accounts.filter { !$0.hidden }.map { ($0.id, Copy.name($0.name, $0.nameZh)) }
-            selected = accountId
-        }
-        return ChoiceList(title: title, options: options, selected: selected, onPick: { id in
-            if which == "to" { toAccountId = id }
-            else if which == "category" { categoryId = id }
-            else if which == "currency" { /* display only; amount uses the account currency */ }
-            else { accountId = id }
-            picking = nil
-        }, onClose: { picking = nil })
-    }
-
-    private func accountName(_ id: String) -> String {
-        guard let account = book.accounts.first(where: { $0.id == id }) else { return Copy.zh ? "選擇" : "Choose" }
-        return Copy.name(account.name, account.nameZh)
-    }
-    private var categoryName: String {
-        guard let cat = book.categories.first(where: { $0.id == categoryId }) else { return Copy.zh ? "選擇" : "Choose" }
-        return Copy.name(cat.name, cat.nameZh)
-    }
-    private var cats: [Cat] {
-        let all = book.categories.filter { $0.parentId.isEmpty }
-        let filtered = all.filter { kind == "income" ? $0.kind != "expense" : $0.kind != "income" }
-        return filtered.isEmpty ? all : filtered
-    }
     private func save() {
-        if doSplit {
-            let pCat = book.categories.first { Copy.name($0.name, $0.nameZh).localizedCaseInsensitiveContains("principal") || $0.nameZh.contains("本金") || $0.id.contains("principal") }?.id ?? categoryId
-            let iCat = book.categories.first { Copy.name($0.name, $0.nameZh).localizedCaseInsensitiveContains("interest") || $0.nameZh.contains("利息") || $0.id.contains("interest") }?.id ?? categoryId
-            let dest = toAccountId.isEmpty ? (book.accounts.first { $0.type == "mortgage" || $0.type == "loan" }?.id ?? "") : toAccountId
-            book.addMortgageSplit(principal: PadMath.resolve(principal), interest: PadMath.resolve(interest), accountId: accountId, toAccountId: dest, date: day, note: note, principalCategoryId: pCat, interestCategoryId: iCat)
+        let amt = PadMath.resolve(amount)
+        guard amt > 0 else { return }
+        guard !accountId.isEmpty else { return }
+        if kind == "transfer" {
+            book.addTransaction(type: "transfer", amount: amt, accountId: accountId, toAccountId: toAccountId, categoryId: "", date: day, note: note, tripId: tripId, planned: !paid, currency: currency)
+        } else if doSplit {
+            let p = PadMath.resolve(principal)
+            let i = PadMath.resolve(interest)
+            let pAmt = p > 0 ? p : max(0, amt - i)
+            let iAmt = i > 0 ? i : max(0, amt - pAmt)
+            book.addMortgageSplit(principal: pAmt, interest: iAmt, accountId: accountId, toAccountId: toAccountId, date: day, note: note, principalCategoryId: categoryId, interestCategoryId: categoryId)
         } else {
-            let ccy = kind == "miles" ? "MILES" : nil
-            let acc = kind == "miles" && accountId.isEmpty
-                ? (book.accounts.first { $0.type == "miles" || $0.currency == "MILES" }?.id ?? accountId)
-                : accountId
-            book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: acc, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note, tripId: resolvedTrip, adhoc: adhoc, planned: !paid, currency: ccy)
+            let ccy = kind == "miles" ? "MILES" : currency
+            book.addTransaction(type: kind, amount: amt, accountId: accountId, toAccountId: "", categoryId: categoryId, date: day, note: note, tripId: tripId, adhoc: adhoc, planned: !paid, currency: ccy)
         }
         dismiss()
     }
-    private var resolvedTrip: String {
-        if !tripId.isEmpty { return tripId }
-        guard kind == "expense" else { return "" }
-        return book.trips.first { $0.start <= day && day <= $0.end }?.id ?? ""
+
+    private func accountPicker(_ binding: Binding<String>, _ show: Binding<Bool>) -> some View {
+        NavigationStack {
+            List {
+                ForEach(kind == "miles"
+                        ? book.accounts.filter { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }
+                        : moneyAccounts(book, kid: kid)) { acc in
+                    Button {
+                        binding.wrappedValue = acc.id
+                        if acc.currency != "MILES", kind != "miles" { currency = acc.currency }
+                        show.wrappedValue = false
+                    } label: {
+                        HStack {
+                            Text(Copy.name(acc.name, acc.nameZh))
+                            Spacer()
+                            if acc.id == binding.wrappedValue { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle(ComposerCopy.account)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { show.wrappedValue = false } } }
+        }
     }
-    private static let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP", "TWD", "SGD", "AUD", "CAD"]
+
+    private var currencyPicker: some View {
+        NavigationStack {
+            List(["HKD", "USD", "CNY", "EUR", "GBP", "JPY"], id: \.self) { ccy in
+                Button(ccy) { currency = ccy; pickCurrency = false }
+            }
+            .navigationTitle(Copy.zh ? "貨幣" : "Currency")
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickCurrency = false } } }
+        }
+    }
+
+    private var tripPicker: some View {
+        NavigationStack {
+            List {
+                Button(Copy.zh ? "無" : "None") { tripId = ""; pickTrip = false }
+                ForEach(book.trips) { trip in
+                    Button { tripId = trip.id; pickTrip = false } label: { Text(Copy.name(trip.name, trip.nameZh)) }
+                }
+            }
+            .navigationTitle(ComposerCopy.trip)
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickTrip = false } } }
+        }
+    }
 }
 
 struct CategoryGrid: View {

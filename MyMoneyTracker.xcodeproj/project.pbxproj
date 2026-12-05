@@ -31,6 +31,8 @@
 		A1C000000000000000000023 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000033 /* AppSettings.swift */; };
 		A1C000000000000000000024 /* HoldingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000034 /* HoldingsViews.swift */; };
 		A1C000000000000000000025 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000035 /* SettingsViews.swift */; };
+		A1C000000000000000000041 /* ComposerKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000051 /* ComposerKit.swift */; };
+		A1C000000000000000000042 /* TxnEditors.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000052 /* TxnEditors.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -61,6 +63,8 @@
 		A1C000000000000000000033 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		A1C000000000000000000034 /* HoldingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldingsViews.swift; sourceTree = "<group>"; };
 		A1C000000000000000000035 /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViews.swift; sourceTree = "<group>"; };
+		A1C000000000000000000051 /* ComposerKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerKit.swift; sourceTree = "<group>"; };
+		A1C000000000000000000052 /* TxnEditors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TxnEditors.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -89,6 +93,8 @@
 				A10000000000000000000012 /* LedgerStore.swift */,
 				A10000000000000000000019 /* Theme.swift */,
 				A1000000000000000000001A /* Book.swift */,
+				A1C000000000000000000051 /* ComposerKit.swift */,
+				A1C000000000000000000052 /* TxnEditors.swift */,
 				A1C000000000000000000031 /* HoldingsCalc.swift */,
 				A1C000000000000000000032 /* ReportSeriesCalc.swift */,
 				A1C000000000000000000033 /* AppSettings.swift */,
@@ -203,6 +209,8 @@
 				A10000000000000000000022 /* LedgerStore.swift in Sources */,
 				A1000000000000000000002F /* Theme.swift in Sources */,
 				A1000000000000000000002A /* Book.swift in Sources */,
+				A1C000000000000000000041 /* ComposerKit.swift in Sources */,
+				A1C000000000000000000042 /* TxnEditors.swift in Sources */,
 				A1C000000000000000000021 /* HoldingsCalc.swift in Sources */,
 				A1C000000000000000000022 /* ReportSeriesCalc.swift in Sources */,
 				A1C000000000000000000023 /* AppSettings.swift in Sources */,
