@@ -98,6 +98,16 @@ struct YearlyProjectionView: View {
     @State private var year: Int = Calendar.current.component(.year, from: Date())
     @State private var salaryDefault = ""
     @State private var expenseDefault = ""
+    @State private var edit: EditCell? = nil
+
+    struct EditCell: Identifiable {
+        var id: String { "\(year)-\(month0)-\(field)" }
+        var year: Int
+        var month0: Int
+        var field: String
+        var value: String
+    }
+
     var body: some View {
         let _ = book.localeTick
         let today = TodayPage.dayKey(Date())
@@ -117,6 +127,12 @@ struct YearlyProjectionView: View {
                         .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     Text("\(Copy.money(result.yearIncome, "HKD"))  ·  \(Copy.money(result.yearExpense, "HKD"))  ·  \(Copy.money(result.yearSaving, "HKD"))")
                         .font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                    if year == Int(today.prefix(4)) {
+                        Text(Copy.zh
+                             ? "截至今日：\(Copy.money(result.asOfIncome, "HKD")) / \(Copy.money(result.asOfExpense, "HKD")) / \(Copy.money(result.asOfSaving, "HKD"))"
+                             : "As of today: \(Copy.money(result.asOfIncome, "HKD")) / \(Copy.money(result.asOfExpense, "HKD")) / \(Copy.money(result.asOfSaving, "HKD"))")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
                 }
                 .padding(16)
             }
@@ -140,29 +156,110 @@ struct YearlyProjectionView: View {
                 .padding(16)
             }
             Card {
+                HStack {
+                    Text(Copy.zh ? "月" : "Mo").frame(width: 36, alignment: .leading).foregroundStyle(Ink.muted)
+                    Text(Copy.zh ? "薪金" : "Salary").frame(maxWidth: .infinity)
+                    Text(Copy.zh ? "其他" : "Other").frame(maxWidth: .infinity)
+                    Text(Copy.zh ? "開支" : "Spend").frame(maxWidth: .infinity)
+                    Text(Copy.zh ? "儲蓄" : "Save").frame(width: 64, alignment: .trailing)
+                }
+                .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
+                .padding(.horizontal, 12).padding(.top, 10)
                 ForEach(Array(result.rows.enumerated()), id: \.element.id) { index, row in
-                    if index > 0 { Hairline() }
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.id).font(.system(size: 13, weight: .semibold))
-                            Text(Copy.zh
-                                 ? "薪 \(fmt(row.salary)) · 其他 \(fmt(row.other)) · 利息 \(fmt(row.depInt))"
-                                 : "Sal \(fmt(row.salary)) · Other \(fmt(row.other)) · Int \(fmt(row.depInt))")
-                                .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    Hairline()
+                    HStack(spacing: 4) {
+                        Text(String(format: "%02d", row.month0 + 1))
+                            .frame(width: 36, alignment: .leading)
+                            .font(.system(size: 13, weight: .semibold))
+                        cellButton(row.salary, locked: row.incomeLocked || row.fromLedger) {
+                            edit = EditCell(year: year, month0: row.month0, field: "salary", value: String(format: "%.0f", row.salary))
                         }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text(fmt(row.expense)).font(.system(size: 13)).monospacedDigit()
-                            Text(fmt(row.saving)).font(.system(size: 12, weight: .semibold)).foregroundStyle(row.saving >= 0 ? Ink.income : Ink.expense).monospacedDigit()
+                        VStack(spacing: 0) {
+                            cellButton(row.other, locked: row.otherLocked || row.fromLedger) {
+                                edit = EditCell(year: year, month0: row.month0, field: "other", value: String(format: "%.0f", row.other))
+                            }
+                            if row.otherLocked && !row.fromLedger {
+                                Text(Copy.zh ? "跟排程" : "Schedule")
+                                    .font(.system(size: 9)).foregroundStyle(Ink.faint)
+                            }
                         }
+                        .frame(maxWidth: .infinity)
+                        cellButton(row.planExpense > 0 ? row.planExpense : row.expense, locked: row.fromLedger) {
+                            edit = EditCell(year: year, month0: row.month0, field: "expense", value: String(format: "%.0f", row.planExpense > 0 ? row.planExpense : row.expense))
+                        }
+                        Text(short(row.saving))
+                            .frame(width: 64, alignment: .trailing)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(row.saving >= 0 ? Ink.income : Ink.expense)
+                            .monospacedDigit()
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 52)
+                    .padding(.horizontal, 12).frame(minHeight: 48)
                     .background(row.isCurrent ? Ink.accent.opacity(0.08) : Color.clear)
                 }
             }
+            Text(Copy.zh
+                 ? "利息欄喺推算引擎度跟定期存款到期月；過去月份跟帳本實際。"
+                 : "Interest follows deposit maturity months in the engine; past months follow the ledger.")
+                .font(.system(size: 11)).foregroundStyle(Ink.faint).padding(.horizontal, 20)
+        }
+        .sheet(item: $edit) { cell in
+            YearlyCellEditor(cell: cell) { value in
+                book.setYearlyCell(year: cell.year, month0: cell.month0, field: cell.field, value: value)
+                edit = nil
+            } onCancel: { edit = nil }
         }
     }
-    private func fmt(_ n: Double) -> String { Copy.money(n, "HKD") }
+
+    private func cellButton(_ value: Double, locked: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(short(value))
+                .font(.system(size: 12))
+                .foregroundStyle(locked ? Ink.faint : Ink.accent)
+                .monospacedDigit()
+                .frame(maxWidth: .infinity)
+        }
+        .disabled(locked)
+        .buttonStyle(.plain)
+    }
+
+    private func short(_ n: Double) -> String {
+        if abs(n) >= 10_000 { return String(format: "%.1fk", n / 1000) }
+        return String(format: "%.0f", n)
+    }
+}
+
+
+private struct YearlyCellEditor: View {
+    var cell: YearlyProjectionView.EditCell
+    var onSave: (Double) -> Void
+    var onCancel: () -> Void
+    @State private var value: String = ""
+    var body: some View {
+        NavigationStack {
+            Form {
+                TextField(label, text: $value).keyboardType(.decimalPad)
+                if cell.field == "other" {
+                    Text(Copy.zh ? "未來月份「其他」通常跟固定收支；改咗會寫入年度計劃。" : "Future “other” usually follows regulars; editing writes the yearly plan cell.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle(Copy.zh ? "編輯格子" : "Edit cell")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel", action: onCancel) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Copy.zh ? "儲存" : "Save") { onSave(PadMath.resolve(value)) }
+                }
+            }
+            .onAppear { value = cell.value }
+        }
+    }
+    private var label: String {
+        switch cell.field {
+        case "salary": return Copy.zh ? "薪金" : "Salary"
+        case "other": return Copy.zh ? "其他收入" : "Other income"
+        default: return Copy.zh ? "開支" : "Expense"
+        }
+    }
 }
 
 struct DepositsReportView: View {
@@ -174,6 +271,15 @@ struct DepositsReportView: View {
         let year = Int(today.prefix(4)) ?? 2026
         let month0 = max(0, (Int(today.dropFirst(5).prefix(2)) ?? 1) - 1)
         let thisMonth = DepositInterestCalc.monthlyDepositInterest(deposits: rows, year: year, month0: month0) { book.toHKD($0, $1) }
+        let ladder = rows.compactMap { row -> (String, String, Double, Double)? in
+            let end = (row["endDate"] as? String) ?? (row["end"] as? String) ?? ""
+            guard !end.isEmpty else { return nil }
+            let name = Copy.name((row["bank"] as? String) ?? (row["name"] as? String) ?? "", (row["nameZh"] as? String) ?? "")
+            let principal = (row["principal"] as? NSNumber)?.doubleValue ?? (row["amount"] as? NSNumber)?.doubleValue ?? 0
+            let interest = (row["interest"] as? NSNumber)?.doubleValue ?? 0
+            let ccy = (row["currency"] as? String) ?? "HKD"
+            return (end, name.isEmpty ? end : name, book.toHKD(principal, ccy), book.toHKD(interest, ccy))
+        }.sorted { $0.0 < $1.0 }
         VStack(alignment: .leading, spacing: 12) {
             Card {
                 VStack(alignment: .leading, spacing: 4) {
@@ -185,6 +291,28 @@ struct DepositsReportView: View {
                 }
                 .padding(16)
             }
+            Text(Copy.zh ? "到期階梯" : "Maturity ladder")
+                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            Card {
+                ForEach(Array(ladder.enumerated()), id: \.offset) { i, row in
+                    if i > 0 { Hairline() }
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.1).font(.system(size: 14, weight: .medium))
+                            Text(row.0).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        }
+                        Spacer()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(Copy.money(row.2, "HKD")).font(.system(size: 13)).monospacedDigit()
+                            Text((Copy.zh ? "利息 " : "Int ") + Copy.money(row.3, "HKD")).font(.system(size: 11)).foregroundStyle(Ink.income).monospacedDigit()
+                        }
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                }
+                if ladder.isEmpty {
+                    Text(Copy.zh ? "未有定期存款" : "No deposits").foregroundStyle(Ink.muted).padding(16)
+                }
+            }
             RecordBrowser(storeKey: "deposits")
         }
     }
@@ -192,9 +320,15 @@ struct DepositsReportView: View {
 
 struct RetirementReportView: View {
     @EnvironmentObject private var book: Book
+    @State private var showSetup = false
+    @State private var pathRetireAge: Double? = nil
+
     var body: some View {
         let _ = book.localeTick
         let result = book.earliestRetire()
+        let inputs = book.lifePlanInputs()
+        let retireAt = pathRetireAge ?? result.age ?? inputs?.plannedRetireAge ?? 65
+        let path = inputs.map { LifePlanCalc.yearPath(plan: $0, retireAge: retireAt) } ?? []
         VStack(alignment: .leading, spacing: 12) {
             Card {
                 VStack(alignment: .leading, spacing: 8) {
@@ -210,15 +344,86 @@ struct RetirementReportView: View {
                          : "Official indicator: earliest age you can stop work at today’s income and savings pace, spend the set lifestyle immediately, and still have money left at plan-through. 4% FIRE is not the official target. Self-occupied property is excluded from spendable by default.")
                         .font(.system(size: 12))
                         .foregroundStyle(Ink.muted)
+                    Button(Copy.zh ? "設定生活計劃" : "Set up life plan") { showSetup = true }
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
+                        .padding(.top, 4)
                 }
                 .padding(16)
             }
+
+            if let inputs {
+                Card {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(Copy.zh ? "計劃摘要" : "Plan summary")
+                            .font(.system(size: 13, weight: .semibold))
+                        row(Copy.zh ? "而家年齡" : "Current age", String(format: "%.0f", inputs.currentAge))
+                        row(Copy.zh ? "計劃退休" : "Planned retire", String(format: "%.0f", inputs.plannedRetireAge))
+                        row(Copy.zh ? "計劃結束" : "Plan through", String(format: "%.0f", inputs.planEndAge))
+                        row(Copy.zh ? "可動用" : "Spendable", Copy.money(inputs.investableNow, "HKD"))
+                        row(Copy.zh ? "退休生活費／月" : "Lifestyle / mo", Copy.money(inputs.monthlyLifestyle, "HKD"))
+                        row(Copy.zh ? "而家儲蓄／月" : "Saving / mo", Copy.money(inputs.monthlyIncomeNow - inputs.monthlySpendNow, "HKD"))
+                    }
+                    .padding(16)
+                }
+
+                HStack {
+                    Text(Copy.zh ? "路徑年齡" : "Path at age")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                    Spacer()
+                    Stepper(value: Binding(
+                        get: { pathRetireAge ?? retireAt },
+                        set: { pathRetireAge = $0 }
+                    ), in: max(inputs.currentAge, 40)...max(inputs.planEndAge, 65), step: 1) {
+                        Text(String(format: "%.0f", pathRetireAge ?? retireAt))
+                            .font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                    }
+                }
+                .padding(.horizontal, 20)
+
+                Text(Copy.zh ? "年份路徑（工作 → 退休）" : "Year path (work → retire)")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 20)
+                Card {
+                    ForEach(Array(path.enumerated()), id: \.offset) { i, pt in
+                        if i > 0 { Hairline() }
+                        HStack {
+                            Text(String(format: "%.0f", pt.age))
+                                .frame(width: 36, alignment: .leading)
+                                .font(.system(size: 13, weight: .semibold))
+                            Text(pt.stage == "work" ? (Copy.zh ? "工作" : "Work") : (Copy.zh ? "退休" : "Retire"))
+                                .font(.system(size: 12))
+                                .foregroundStyle(pt.stage == "work" ? Ink.accent : Ink.income)
+                                .frame(width: 44, alignment: .leading)
+                            Text(Copy.money(pt.pot, "HKD")).font(.system(size: 12)).monospacedDigit().frame(maxWidth: .infinity, alignment: .trailing)
+                            Text(Copy.money(pt.annualSpend, "HKD")).font(.system(size: 11)).foregroundStyle(Ink.muted).monospacedDigit().frame(width: 72, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 16).frame(minHeight: 40)
+                        .background(abs(pt.age - retireAt) < 0.1 ? Ink.accent.opacity(0.08) : Color.clear)
+                    }
+                    if path.isEmpty {
+                        Text(Copy.zh ? "未有路徑" : "No path").foregroundStyle(Ink.muted).padding(16)
+                    }
+                }
+            }
+
             Text(Copy.zh ? "退休帳戶" : "Retirement accounts")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Ink.muted)
                 .padding(.horizontal, 20)
             RecordBrowser(storeKey: "retirementAccounts")
         }
+        .sheet(isPresented: $showSetup) {
+            LifePlanSetupSheet()
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(Ink.muted)
+            Spacer()
+            Text(value).fontWeight(.semibold).monospacedDigit()
+        }
+        .font(.system(size: 13))
     }
     private func headline(_ r: EarliestRetire) -> String {
         switch r.kind {
@@ -245,7 +450,112 @@ struct RetirementReportView: View {
         case .never:
             return Copy.zh ? "按而家收入同儲蓄速度，計到 \(end) 歲都未夠真正退休" : "At today’s pace, not sustainable through \(end)"
         case .unknown:
-            return Copy.zh ? "請喺網頁或匯入備份入面設定生活計劃。" : "Set a life plan on the web or in an imported backup."
+            return Copy.zh ? "請設定生活計劃（年齡、生活費、回報）。" : "Set a life plan (ages, lifestyle, returns)."
         }
     }
 }
+
+struct LifePlanSetupSheet: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    @State private var step = 0
+    @State private var currentAge = "40"
+    @State private var planned = "65"
+    @State private var planEnd = "95"
+    @State private var income = ""
+    @State private var spend = ""
+    @State private var lifestyle = ""
+    @State private var pre = "5"
+    @State private var post = "3"
+    @State private var infl = "2"
+
+    var body: some View {
+        let _ = book.localeTick
+        NavigationStack {
+            Form {
+                if step == 0 {
+                    Section(Copy.zh ? "幾時" : "When") {
+                        TextField(Copy.zh ? "而家年齡" : "Current age", text: $currentAge).keyboardType(.decimalPad)
+                        TextField(Copy.zh ? "計劃退休年齡" : "Planned retire age", text: $planned).keyboardType(.decimalPad)
+                        TextField(Copy.zh ? "計劃結束年齡" : "Plan-through age", text: $planEnd).keyboardType(.decimalPad)
+                    }
+                } else if step == 1 {
+                    Section(Copy.zh ? "而家收入同開支" : "Income and spend now") {
+                        TextField(Copy.zh ? "每月收入" : "Monthly income", text: $income).keyboardType(.decimalPad)
+                        TextField(Copy.zh ? "每月開支" : "Monthly spend", text: $spend).keyboardType(.decimalPad)
+                    }
+                } else if step == 2 {
+                    Section(Copy.zh ? "退休生活費" : "Retire lifestyle") {
+                        TextField(Copy.zh ? "退休後每月生活費" : "Monthly lifestyle after retire", text: $lifestyle).keyboardType(.decimalPad)
+                        Text(Copy.zh ? "呢個係官方路徑用嘅生活費，唔係 4% FIRE。" : "This is the lifestyle for the official path — not a 4% FIRE rule.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                } else {
+                    Section(Copy.zh ? "回報同通脹（%）" : "Returns and inflation (%)") {
+                        TextField(Copy.zh ? "退休前回報" : "Pre-retire return", text: $pre).keyboardType(.decimalPad)
+                        TextField(Copy.zh ? "退休後回報" : "Post-retire return", text: $post).keyboardType(.decimalPad)
+                        TextField(Copy.zh ? "通脹" : "Inflation", text: $infl).keyboardType(.decimalPad)
+                    }
+                }
+            }
+            .navigationTitle(Copy.zh ? "生活計劃" : "Life plan")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    if step < 3 {
+                        Button(Copy.zh ? "下一步" : "Next") { step += 1 }
+                    } else {
+                        Button(Copy.zh ? "儲存" : "Save", action: save)
+                    }
+                }
+            }
+            .onAppear(perform: load)
+        }
+    }
+
+    private func load() {
+        if let p = book.lifePlanInputs() {
+            currentAge = String(format: "%.0f", p.currentAge)
+            planned = String(format: "%.0f", p.plannedRetireAge)
+            planEnd = String(format: "%.0f", p.planEndAge)
+            income = p.monthlyIncomeNow > 0 ? String(format: "%.0f", p.monthlyIncomeNow) : ""
+            spend = p.monthlySpendNow > 0 ? String(format: "%.0f", p.monthlySpendNow) : ""
+            lifestyle = p.monthlyLifestyle > 0 ? String(format: "%.0f", p.monthlyLifestyle) : ""
+            pre = String(format: "%.1f", p.preReturn * 100)
+            post = String(format: "%.1f", p.postReturn * 100)
+            infl = String(format: "%.1f", p.inflation * 100)
+        } else {
+            let month = TodayPage.monthKey(Date())
+            income = String(format: "%.0f", book.income(in: month))
+            spend = String(format: "%.0f", book.spent(in: month))
+            lifestyle = spend
+        }
+    }
+
+    private func save() {
+        let pct = { (s: String) -> Double in
+            let n = PadMath.resolve(s)
+            return n > 1 ? n / 100 : n
+        }
+        let investable = book.lifePlanInputs()?.investableNow ?? book.accounts.reduce(0.0) { sum, a in
+            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
+            if a.group == "housing" || a.type == "property" { return sum }
+            return sum + book.toHKD(a.balance, a.currency)
+        }
+        let inputs = LifePlanInputs(
+            currentAge: PadMath.resolve(currentAge),
+            plannedRetireAge: PadMath.resolve(planned),
+            planEndAge: PadMath.resolve(planEnd),
+            investableNow: investable,
+            monthlyLifestyle: PadMath.resolve(lifestyle),
+            monthlyIncomeNow: PadMath.resolve(income),
+            monthlySpendNow: PadMath.resolve(spend),
+            preReturn: pct(pre),
+            postReturn: pct(post),
+            inflation: pct(infl)
+        )
+        book.saveLifePlan(inputs)
+        dismiss()
+    }
+}
+

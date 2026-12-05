@@ -13,11 +13,15 @@ struct YearlyMonthRow: Equatable {
     var salary: Double
     var other: Double
     var expense: Double
+    var planExpense: Double
     var depInt: Double
     var income: Double
     var saving: Double
     var isCurrent: Bool
     var fromLedger: Bool
+    /// Other income is driven by schedule (regulars / planned), not free-typed.
+    var otherLocked: Bool
+    var incomeLocked: Bool
 }
 
 struct YearlyProjectionResult: Equatable {
@@ -198,7 +202,13 @@ enum YearlyProjectionCalc {
             if month0 <= month0Now {
                 asOfIncome += income; asOfExpense += expense; asOfSaving += saving
             }
-            rows.append(YearlyMonthRow(month0: month0, id: plan.id, salary: salary, other: other, expense: expense, depInt: depInt, income: income, saving: saving, isCurrent: isCurrent, fromLedger: fromLedger))
+            let otherLocked = !useActivity
+            let incomeLocked = useActivity
+            rows.append(YearlyMonthRow(
+                month0: month0, id: plan.id, salary: salary, other: other, expense: expense, planExpense: planCap,
+                depInt: depInt, income: income, saving: saving, isCurrent: isCurrent, fromLedger: fromLedger,
+                otherLocked: otherLocked, incomeLocked: incomeLocked
+            ))
         }
         return YearlyProjectionResult(rows: rows, yearIncome: yearIncome, yearExpense: yearExpense, yearSaving: yearSaving, asOfIncome: asOfIncome, asOfExpense: asOfExpense, asOfSaving: asOfSaving)
     }

@@ -135,3 +135,62 @@ final class CalcLogicTests: XCTestCase {
         XCTAssertEqual(pts.last?.net, 6)
     }
 }
+
+    func testTripPhaseAndBudget() {
+        let trip = Trip(
+            id: "t1", name: "Tokyo", nameZh: "東京", destination: "Tokyo",
+            start: "2026-06-01", end: "2026-06-05", status: "booked",
+            cashBudget: 10000, cashSaved: 0, milesTarget: 0, milesSaved: 0, monthlyCash: 0,
+            plannerId: "", plannerTitle: "", plannerEstimateAmount: 0, plannerEstimateAt: "", plannerEstimateCount: 0
+        )
+        XCTAssertEqual(TripsCalc.phase(trip, today: "2026-06-03"), .on)
+        XCTAssertEqual(TripsCalc.phase(trip, today: "2026-05-01"), .upcoming)
+        XCTAssertEqual(TripsCalc.phase(trip, today: "2026-07-01"), .past)
+        let split = TripsCalc.moneySplit(
+            linked: [(amount: 1000, currency: "HKD", planned: false), (amount: 500, currency: "HKD", planned: true)],
+            adhocScheduled: [(amount: 200, currency: "HKD")],
+            toHKD: { a, _ in a }
+        )
+        XCTAssertEqual(split.paid, 1000)
+        XCTAssertEqual(split.scheduled, 700)
+        let used = TripsCalc.budgetUsed(spent: split.total, budget: 10000)
+        XCTAssertEqual(used.remaining, 8300)
+        let days = TripsCalc.days(start: "2026-06-01", end: "2026-06-03")
+        XCTAssertEqual(days, ["2026-06-01", "2026-06-02", "2026-06-03"])
+        let idx = TripsCalc.dayIndex(start: "2026-06-01", end: "2026-06-05", iso: "2026-06-03")
+        XCTAssertEqual(idx.day, 3)
+        XCTAssertEqual(idx.total, 5)
+    }
+
+    func testYearCompareRanges() {
+        let same = ReportSeriesCalc.yearCompareRanges(today: "2026-09-03", mode: "same-stage")
+        XCTAssertEqual(same.thisFrom, "2026-01-01")
+        XCTAssertEqual(same.thisTo, "2026-09-03")
+        XCTAssertEqual(same.lastFrom, "2025-01-01")
+        XCTAssertEqual(same.lastTo, "2025-09-03")
+        let full = ReportSeriesCalc.yearCompareRanges(today: "2026-09-03", mode: "full-last-year")
+        XCTAssertEqual(full.lastTo, "2025-12-31")
+        let proj = ReportSeriesCalc.yearCompareRanges(today: "2026-09-03", mode: "projected-year")
+        XCTAssertEqual(proj.thisTo, "2026-12-31")
+    }
+
+    func testLifePlanYearPath() {
+        let plan = LifePlanInputs(
+            currentAge: 40, plannedRetireAge: 65, planEndAge: 70,
+            investableNow: 1_000_000, monthlyLifestyle: 20_000,
+            monthlyIncomeNow: 50_000, monthlySpendNow: 25_000,
+            preReturn: 0.05, postReturn: 0.03, inflation: 0.02
+        )
+        let path = LifePlanCalc.yearPath(plan: plan, retireAge: 65)
+        XCTAssertFalse(path.isEmpty)
+        XCTAssertEqual(path.first?.stage, "work")
+        XCTAssertTrue(path.contains { $0.stage == "retire" })
+        let earliest = LifePlanCalc.earliestSustainableRetireAge(plan)
+        XCTAssertTrue([EarliestRetireKind.found, .already, .never].contains(earliest.kind))
+    }
+
+    func testCashflowCustomBounds() {
+        let b = ReportSeriesCalc.bounds(preset: "custom", today: "2026-12-05", customFrom: "2026-03-01", customTo: "2026-03-31")
+        XCTAssertEqual(b.0, "2026-03-01")
+        XCTAssertEqual(b.1, "2026-03-31")
+    }

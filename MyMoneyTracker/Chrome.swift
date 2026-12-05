@@ -230,6 +230,8 @@ struct AddSheet: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var settings = AppSettings.shared
+    /// When set (e.g. from trip detail), pre-select this trip.
+    var forceTripId: String = ""
 
     @State private var kind = "expense"
     @State private var amount = ""
@@ -404,6 +406,10 @@ struct AddSheet: View {
         }
         if let acc = book.accounts.first(where: { $0.id == accountId }), acc.currency != "MILES", kind != "miles" {
             currency = acc.currency
+        }
+        if tripId.isEmpty, !forceTripId.isEmpty {
+            tripId = forceTripId
+            extra = "trip"
         }
     }
 

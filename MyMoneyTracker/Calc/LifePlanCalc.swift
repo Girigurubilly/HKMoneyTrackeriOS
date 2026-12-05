@@ -39,7 +39,55 @@ struct EarliestRetire: Equatable {
 /// Official indicator: earliest age you can stop work at current income/savings,
 /// immediately spend the set lifestyle, and still have money left at plan-through.
 /// Simplified path simulator aligned with web `earliestSustainableRetireAge` intent.
+struct LifePlanYearPoint: Equatable {
+    var age: Double
+    var pot: Double
+    var stage: String // work | retire
+    var annualSpend: Double
+    var annualSave: Double
+}
+
 enum LifePlanCalc {
+    /// Year-by-year path at a chosen retire age (for the retirement shell).
+    static func yearPath(plan: LifePlanInputs, retireAge: Double) -> [LifePlanYearPoint] {
+        let rPre = max(0, plan.preReturn)
+        let rPost = max(0, plan.postReturn)
+        let infl = max(0, plan.inflation)
+        let save = plan.monthlyIncomeNow - plan.monthlySpendNow
+        var pot = max(0, plan.investableNow)
+        var lifestyle = max(0, plan.monthlyLifestyle)
+        var age = floor(plan.currentAge)
+        let end = floor(plan.planEndAge)
+        var points: [LifePlanYearPoint] = []
+        while age <= end {
+            let working = age < retireAge
+            let annualSpend = working ? max(0, plan.monthlySpendNow) * 12 : lifestyle * 12
+            let annualSave = working ? save * 12 : -lifestyle * 12
+            points.append(LifePlanYearPoint(
+                age: age,
+                pot: pot,
+                stage: working ? "work" : "retire",
+                annualSpend: annualSpend,
+                annualSave: annualSave
+            ))
+            // Advance one year
+            if working {
+                for _ in 0..<12 {
+                    pot = pot * (1 + rPre / 12) + save
+                }
+            } else {
+                for m in 0..<12 {
+                    pot = pot * (1 + rPost / 12) - lifestyle
+                    if m == 11 { lifestyle *= (1 + infl) }
+                }
+            }
+            if !pot.isFinite { pot = 0 }
+            age += 1
+            if points.count > 120 { break }
+        }
+        return points
+    }
+
     static func earliestSustainableRetireAge(_ plan: LifePlanInputs) -> EarliestRetire {
         let planned = plan.plannedRetireAge.rounded()
         let end = plan.planEndAge

@@ -36,3 +36,6 @@ Shortcuts 可以用：
 ## 記一筆／一次性／固定收支
 
 輸入畫面跟網頁 Composer：先揀分類（費用／收入／轉帳／批量輸入），再係帳戶＋分類路徑＋金額、日期時間＋已付、底部 keypad。一次性同固定收支唔再用通用 RecordEdit。
+
+## Gap close (close-high-gaps)
+Native SwiftUI trip detail/hub, deeper cash flow & year-compare, yearly cell editor, retirement setup + year path. No WKWebView; Apple Pay / Octopus still out of scope.

@@ -446,22 +446,42 @@ struct TodayPage: View {
     }
 
     private func tripCard(_ trip: Trip) -> some View {
-        Card {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.name(trip.name, trip.nameZh)).font(.system(size: 15, weight: .semibold))
-                    Text("\(trip.start) – \(trip.end)").font(.system(size: 12)).foregroundStyle(Ink.muted)
+        let split = book.tripMoneySplit(for: trip.id)
+        let used = TripsCalc.budgetUsed(spent: split.total, budget: trip.cashBudget)
+        return NavigationLink {
+            TripDetailView(tripId: trip.id)
+        } label: {
+            Card {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text(Copy.name(trip.name, trip.nameZh)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.foreground)
+                            Text(Copy.zh ? "出發中" : "On trip")
+                                .font(.system(size: 10, weight: .semibold))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(Color(red: 0.89, green: 0.97, blue: 0.91))
+                                .foregroundStyle(Ink.income)
+                                .clipShape(Capsule())
+                        }
+                        Text([trip.destination, "\(trip.start) – \(trip.end)"].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "已付 " : "Paid ") + Copy.money(split.paid, "HKD") + " · " + (Copy.zh ? "尚餘 " : "Left ") + Copy.money(max(0, used.remaining), "HKD"))
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
                 }
-                Spacer()
-                Text(Copy.money(trip.cashBudget, "HKD")).font(.system(size: 15, weight: .semibold)).monospacedDigit()
+                .padding(16)
             }
-            .padding(16)
         }
+        .buttonStyle(PressStyle())
     }
 
     private var activeTrip: Trip? {
         let today = Self.dayKey(Date())
-        return book.trips.first { !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end }
+        return book.trips.first {
+            $0.status != "cancelled" && !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end
+        }
     }
     private var marks: Set<String> {
         Set(book.transactions.filter { !$0.planned && $0.date.hasPrefix(month) }.map(\.date))
