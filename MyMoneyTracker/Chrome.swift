@@ -241,6 +241,11 @@ struct AddSheet: View {
     @State private var extra = ""
     @State private var tripId = ""
     @State private var adhoc = false
+    @State private var paid = true
+    @State private var principal = ""
+    @State private var interest = ""
+    @State private var doSplit = false
+    @State private var seeded = false
 
     var body: some View {
         GeometryReader { geo in
@@ -269,9 +274,23 @@ struct AddSheet: View {
             }
         }
         .onAppear {
+            if !seeded, let draft = book.pendingAdd {
+                seeded = true
+                kind = draft.type
+                if !draft.amount.isEmpty { amount = draft.amount }
+                if !draft.note.isEmpty { note = draft.note }
+                if !draft.accountId.isEmpty { accountId = draft.accountId }
+                if !draft.date.isEmpty { day = draft.date }
+                paid = !draft.planned
+                book.pendingAdd = nil
+            }
             if accountId.isEmpty {
-                accountId = book.accounts.first { !$0.hidden && $0.type != "miles" && $0.currency != "MILES" }?.id
-                    ?? book.accounts.first { !$0.hidden }?.id ?? ""
+                if kind == "miles" {
+                    accountId = book.accounts.first { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }?.id ?? ""
+                } else {
+                    accountId = book.accounts.first { !$0.hidden && $0.type != "miles" && $0.currency != "MILES" }?.id
+                        ?? book.accounts.first { !$0.hidden }?.id ?? ""
+                }
             }
         }
     }
@@ -285,9 +304,10 @@ struct AddSheet: View {
             Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
             Spacer()
             Menu {
-                Button(Copy.zh ? "支出" : "Expense") { kind = "expense" }
-                Button(Copy.zh ? "收入" : "Income") { kind = "income" }
-                Button(Copy.zh ? "轉帳" : "Transfer") { kind = "transfer" }
+                Button(Copy.zh ? "支出" : "Expense") { kind = "expense"; doSplit = false }
+                Button(Copy.zh ? "收入" : "Income") { kind = "income"; doSplit = false }
+                Button(Copy.zh ? "轉帳" : "Transfer") { kind = "transfer"; doSplit = false }
+                Button(Copy.zh ? "里程" : "Miles") { kind = "miles"; doSplit = false }
             } label: {
                 HStack(spacing: 4) {
                     Text(kindTitle).font(.system(size: 17, weight: .semibold))
@@ -305,18 +325,42 @@ struct AddSheet: View {
     }
 
     private var kindTitle: String {
-        kind == "income" ? (Copy.zh ? "收入" : "Income") : kind == "transfer" ? (Copy.zh ? "轉帳" : "Transfer") : (Copy.zh ? "支出" : "Expense")
+        if kind == "income" { return Copy.zh ? "收入" : "Income" }
+        if kind == "transfer" { return Copy.zh ? "轉帳" : "Transfer" }
+        if kind == "miles" { return Copy.zh ? "里程" : "Miles" }
+        return Copy.zh ? "支出" : "Expense"
     }
-    private var canSave: Bool { PadMath.resolve(amount) > 0 && !accountId.isEmpty && (kind != "transfer" || !toAccountId.isEmpty) }
+    private var canSave: Bool {
+        if doSplit { return (PadMath.resolve(principal) > 0 || PadMath.resolve(interest) > 0) && !accountId.isEmpty }
+        return PadMath.resolve(amount) > 0 && !accountId.isEmpty && (kind != "transfer" || !toAccountId.isEmpty)
+    }
     private var currency: String { book.accounts.first { $0.id == accountId }?.currency ?? "HKD" }
 
     private var form: some View {
         VStack(alignment: .trailing, spacing: 12) {
-            Text(Copy.money(PadMath.resolve(amount), currency))
-                .font(.system(size: 40, weight: .bold, design: .rounded))
-                .monospacedDigit()
-                .foregroundStyle(amount == "0" ? Ink.faint : Ink.foreground)
+            if doSplit {
+                HStack {
+                    VStack(alignment: .trailing) {
+                        Text(Copy.zh ? "本金" : "Principal").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        TextField("0", text: $principal).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                    VStack(alignment: .trailing) {
+                        Text(Copy.zh ? "利息" : "Interest").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        TextField("0", text: $interest).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    }
+                }
                 .padding(.horizontal, 20)
+            } else {
+                Text(Copy.money(PadMath.resolve(amount), kind == "miles" ? "MILES" : currency))
+                    .font(.system(size: 40, weight: .bold, design: .rounded))
+                    .monospacedDigit()
+                    .foregroundStyle(amount == "0" ? Ink.faint : Ink.foreground)
+                    .padding(.horizontal, 20)
+            }
+            if !paid {
+                Text(Copy.zh ? "已排程：確認後先入帳。" : "Planned: will not post until you mark it posted.")
+                    .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            }
             Card {
                 line(Copy.zh ? "帳戶" : "Account", accountName(accountId)) { picking = "account" }
                 if kind == "transfer" {
@@ -364,7 +408,7 @@ struct AddSheet: View {
                     .padding(.bottom, 8)
                 }
             }
-            if kind == "expense" || !note.isEmpty || extra == "note" {
+            if kind != "miles" || !note.isEmpty || extra == "note" || !paid || doSplit {
                 extraBar
             }
             if extra == "note" {
@@ -404,6 +448,13 @@ struct AddSheet: View {
     private var extraBar: some View {
         HStack {
             extraButton("text.bubble", Copy.zh ? "備註" : "Note", extra == "note" || !note.isEmpty) { extra = extra == "note" ? "" : "note" }
+            extraButton(paid ? "checkmark.circle" : "clock", paid ? (Copy.zh ? "已入帳" : "Posted") : (Copy.zh ? "已排程" : "Planned"), !paid) { paid.toggle() }
+            if kind == "expense" || kind == "transfer" {
+                extraButton("house", Copy.zh ? "按揭拆分" : "Mortgage split", doSplit) {
+                    doSplit.toggle()
+                    if doSplit, principal.isEmpty, interest.isEmpty, amount != "0" { principal = amount }
+                }
+            }
             if kind == "expense" {
                 extraButton("airplane", book.trips.first { $0.id == tripId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "旅程" : "Trip"), !tripId.isEmpty || extra == "trip") { extra = extra == "trip" ? "" : "trip" }
                 extraButton("sparkles", Copy.zh ? "一次性" : "One-off", adhoc) { adhoc.toggle() }
@@ -508,7 +559,18 @@ struct AddSheet: View {
         return filtered.isEmpty ? all : filtered
     }
     private func save() {
-        book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note, tripId: resolvedTrip, adhoc: adhoc)
+        if doSplit {
+            let pCat = book.categories.first { Copy.name($0.name, $0.nameZh).localizedCaseInsensitiveContains("principal") || $0.nameZh.contains("本金") || $0.id.contains("principal") }?.id ?? categoryId
+            let iCat = book.categories.first { Copy.name($0.name, $0.nameZh).localizedCaseInsensitiveContains("interest") || $0.nameZh.contains("利息") || $0.id.contains("interest") }?.id ?? categoryId
+            let dest = toAccountId.isEmpty ? (book.accounts.first { $0.type == "mortgage" || $0.type == "loan" }?.id ?? "") : toAccountId
+            book.addMortgageSplit(principal: PadMath.resolve(principal), interest: PadMath.resolve(interest), accountId: accountId, toAccountId: dest, date: day, note: note, principalCategoryId: pCat, interestCategoryId: iCat)
+        } else {
+            let ccy = kind == "miles" ? "MILES" : nil
+            let acc = kind == "miles" && accountId.isEmpty
+                ? (book.accounts.first { $0.type == "miles" || $0.currency == "MILES" }?.id ?? accountId)
+                : accountId
+            book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: acc, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note, tripId: resolvedTrip, adhoc: adhoc, planned: !paid, currency: ccy)
+        }
         dismiss()
     }
     private var resolvedTrip: String {

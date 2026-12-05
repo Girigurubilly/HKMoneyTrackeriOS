@@ -1,6 +1,10 @@
 import SwiftUI
 import UIKit
 
+extension Notification.Name {
+    static let moneyTrackerOpenURL = Notification.Name("moneyTrackerOpenURL")
+}
+
 @main
 struct MyMoneyTrackerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
@@ -12,11 +16,20 @@ struct MyMoneyTrackerApp: App {
                 .environmentObject(book)
                 .background(OrientationAnchor())
                 .tint(Ink.accent)
+                .onOpenURL { url in
+                    // Native URL handler for Wallet Shortcuts / Universal Links — does not open a webview.
+                    book.applyAddLink(url)
+                }
         }
     }
 }
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any] = [:]) -> Bool {
+        NotificationCenter.default.post(name: .moneyTrackerOpenURL, object: url)
+        return true
+    }
+
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in

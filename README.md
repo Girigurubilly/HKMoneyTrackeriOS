@@ -13,3 +13,14 @@ iPhone / iPhone Duo 的 SwiftUI App，畫面唔再用網頁。
 1. 解壓，雙擊 `MyMoneyTracker.xcodeproj`。
 2. Signing 揀你的 Team，並打開 iCloud Documents，容器 `iCloud.hk.giriguru.mymoneytracker`。
 3. 目的地揀 iPhone 或 iPhone Duo，按 Run。
+
+
+## 網頁帳本 → App（唔開網頁）
+
+Safari／主畫面 PWA 同呢個 App **唔共用** IndexedDB。請喺網頁「更多 → 匯入／備份」匯出 JSON，再開 App **更多 → 匯入網頁 JSON 備份**。iCloud 只負責 App 之後同步。
+
+Shortcuts 可以用：
+
+`https://girigurubilly.github.io/MoneyTracker/?add=expense&amount=AMOUNT&merchant=MERCHANT&card=CARD`
+
+或 `mymoneytracker://add?add=expense&amount=…`（確認後先入帳）。唔會用 WKWebView 載入 GitHub。

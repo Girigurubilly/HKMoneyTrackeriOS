@@ -24,6 +24,13 @@ struct AppShell: View {
         .onAppear {
             if !book.ready { book.bootstrap() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { askICloud() }
+            if book.pendingAdd != nil { adding = true }
+        }
+        .onChange(of: book.pendingAdd) { _ in
+            if book.pendingAdd != nil { adding = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .moneyTrackerOpenURL)) { note in
+            if let url = note.object as? URL { book.applyAddLink(url) }
         }
     }
 
@@ -442,12 +449,13 @@ struct TodayPage: View {
         var rows: [PlanRow] = []
         for row in book.rawRows("recurring") {
             let type = (row["type"] as? String) ?? "expense"
-            guard type == "expense" else { continue }
-            let next = (row["nextDate"] as? String) ?? ""
-            guard next.hasPrefix(month), next >= today else { continue }
-            let amount = (row["amount"] as? NSNumber)?.doubleValue ?? 0
-            let title = Copy.name((row["label"] as? String) ?? "", (row["labelZh"] as? String) ?? "")
-            rows.append(PlanRow(id: "r-\(row["id"] as? String ?? next)", title: title.isEmpty ? (Copy.zh ? "定期" : "Regular") : title, date: next, amount: amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: Copy.zh ? "定期" : "Regular"))
+            guard type == "expense" || type == "income" else { continue }
+            for next in RegularsCalc.dueDatesInMonth(row, month: month) where next >= today {
+                let amount = RegularsCalc.number(row["amount"])
+                let title = Copy.name((row["label"] as? String) ?? "", (row["labelZh"] as? String) ?? "")
+                let label = type == "income" ? (Copy.zh ? "固定收入" : "Regular income") : (Copy.zh ? "固定收支" : "Regular")
+                rows.append(PlanRow(id: "r-\(row["id"] as? String ?? next)-\(next)", title: title.isEmpty ? label : title, date: next, amount: type == "income" ? amount : amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: label))
+            }
         }
         for row in book.rawRows("adhocBudgets") {
             if row["paidOn"] != nil { continue }

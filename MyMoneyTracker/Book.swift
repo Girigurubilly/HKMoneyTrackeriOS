@@ -53,21 +53,82 @@ final class Book: ObservableObject {
     private var budgetRaw: [String: [String: Any]] = [:]
     private let queue = DispatchQueue(label: "hk.giriguru.book")
 
+    /// Pending Shortcuts / Universal Link draft for the add sheet (confirm before save).
+    @Published var pendingAdd: AddDraft?
+
+    struct AddDraft: Equatable {
+        var type: String = "expense"
+        var amount: String = ""
+        var note: String = ""
+        var accountId: String = ""
+        var currency: String = ""
+        var date: String = ""
+        var planned: Bool = false
+    }
+
     func bootstrap() {
-        queue.async {
-            if LedgerStore.localFileExists() {
-                self.publish(LedgerStore.load())
-                return
+        // Local + iCloud only. Web data comes from More → Import web JSON (no webview).
+        queue.async { self.publish(LedgerStore.load()) }
+    }
+
+    @discardableResult
+    func importWebJSONData(_ data: Data) -> String {
+        do {
+            let snap = try WebSnapshotIO.parse(data)
+            applySnapshot(snap)
+            writeSnapshot()
+            let result = LedgerStore.save(snapshot: snapshot, icloud: LedgerStore.cloudAllowed)
+            DispatchQueue.main.async {
+                self.icloudOn = result.icloud
+                self.status = Copy.zh
+                    ? "已匯入網頁備份。之後可用 iCloud 同步呢部 iPhone。"
+                    : "Imported the web backup. Use iCloud to sync this iPhone after this."
             }
-            BookMigrator.importWebBook { dump in
-                self.queue.async {
-                    if let dump, self.ingestDump(dump) {
-                        _ = LedgerStore.save(snapshot: self.snapshot, icloud: false)
-                    }
-                    self.publish(LedgerStore.load())
-                }
+            return "ok"
+        } catch WebSnapshotIOError.emptyLedger {
+            return Copy.zh ? "檔案冇帳戶同交易。" : "That file has no accounts or transactions."
+        } catch WebSnapshotIOError.notASnapshot, WebSnapshotIOError.invalidJSON {
+            return Copy.zh ? "讀唔到呢個 JSON 備份。" : "Could not read that JSON backup."
+        } catch {
+            return Copy.zh ? "匯入失敗。" : "Import failed."
+        }
+    }
+
+    func exportWebJSONData() throws -> Data {
+        writeSnapshot()
+        return try WebSnapshotIO.encode(snapshot)
+    }
+
+    func applyAddLink(_ url: URL) {
+        var draft = AddLinkParse.parse(url: url)
+        if draft == nil {
+            // mymoneytracker://add?amount=… or mymoneytracker://expense?amount=…
+            var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            var items = comps?.queryItems ?? []
+            if items.first(where: { $0.name.lowercased() == "add" }) == nil {
+                let host = (url.host ?? url.pathComponents.drop(while: { $0 == "/" }).first ?? "expense").lowercased()
+                let kind = host.contains("income") ? "income" : "expense"
+                items.insert(URLQueryItem(name: "add", value: kind), at: 0)
+                comps?.queryItems = items
+                if let rebuilt = comps?.url { draft = AddLinkParse.parse(url: rebuilt) }
+                else if let q = comps?.percentEncodedQuery { draft = AddLinkParse.parse(query: "?\(q)") }
             }
         }
+        guard let draft else { return }
+        let accounts = self.accounts.filter { !$0.hidden }.map {
+            (id: $0.id, name: $0.name, nameZh: $0.nameZh, type: $0.type, institution: "")
+        }
+        let matched = AddLinkParse.matchAccount(cardHint: draft.cardHint, accounts: accounts)
+        let payee = AddLinkParse.payee(draft: draft, accountMatched: matched != nil)
+        pendingAdd = AddDraft(
+            type: draft.type,
+            amount: draft.amountText,
+            note: payee,
+            accountId: matched ?? "",
+            currency: draft.currency ?? "",
+            date: draft.date ?? "",
+            planned: false
+        )
     }
 
     func reloadFromCloud() { queue.async { self.publish(LedgerStore.load()) } }
@@ -329,18 +390,113 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false) {
+    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil) {
         let id = UUID().uuidString
-        let ccy = accounts.first { $0.id == accountId }?.currency ?? "HKD"
+        let ccy = currency ?? accounts.first { $0.id == accountId }?.currency ?? "HKD"
         let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
-        let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: label, payeeZh: label, note: note, amount: amount, planned: false)
+        let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: label, payeeZh: label, note: note, amount: amount, planned: planned)
         transactions.insert(tx, at: 0)
         var raw: [String: Any] = ["createdAt": ISO8601DateFormatter().string(from: Date())]
         if !tripId.isEmpty { raw["tripId"] = tripId }
         if adhoc { raw["adhoc"] = true }
+        if planned { raw["planned"] = true }
+        if type == "miles" { raw["milesType"] = "earn" }
         txnRaw[id] = raw
-        apply(tx, sign: 1)
+        if !planned { apply(tx, sign: 1) }
         persist()
+    }
+
+    /// Mortgage principal + interest as two posted rows (web split behaviour).
+    func addMortgageSplit(principal: Double, interest: Double, accountId: String, toAccountId: String, date: String, note: String, principalCategoryId: String, interestCategoryId: String) {
+        if principal > 0 {
+            addTransaction(type: "transfer", amount: principal, accountId: accountId, toAccountId: toAccountId, categoryId: principalCategoryId, date: date, note: note.isEmpty ? (Copy.zh ? "本金" : "Principal") : note)
+        }
+        if interest > 0 {
+            addTransaction(type: "expense", amount: interest, accountId: accountId, toAccountId: "", categoryId: interestCategoryId, date: date, note: note.isEmpty ? (Copy.zh ? "利息" : "Interest") : note)
+        }
+    }
+
+    func applyYearlyDefaults(year: Int, salary: Double, expense: Double) {
+        var plans = rawRows("yearlyPlans").map { dict -> YearlyPlanRow in
+            YearlyPlanRow(id: str(dict["id"]), salary: num(dict["salary"]), other: num(dict["other"]), expense: num(dict["expense"]))
+        }
+        plans = YearlyProjectionCalc.applyDefaults(plans: plans, year: year, salary: salary, expense: expense)
+        snapshot["yearlyPlans"] = plans.map { ["id": $0.id, "salary": $0.salary, "other": $0.other, "expense": $0.expense] as [String: Any] }
+        persist()
+    }
+
+    func yearlyProjection(year: Int, today: String) -> YearlyProjectionResult {
+        let currentYear = Int(TodayPage.dayKey(Date()).prefix(4)) ?? year
+        let month0Now: Int
+        if year > currentYear {
+            month0Now = -1
+        } else if year < currentYear {
+            month0Now = 11
+        } else {
+            month0Now = max(0, (Int(today.dropFirst(5).prefix(2)) ?? 1) - 1)
+        }
+        let asOfDay = year == currentYear ? today : (year > currentYear ? "" : "\(year)-12-31")
+        let plans = rawRows("yearlyPlans").map {
+            YearlyPlanRow(id: str($0["id"]), salary: num($0["salary"]), other: num($0["other"]), expense: num($0["expense"]))
+        }
+        let cats = categories.map { (id: $0.id, name: $0.name, nameZh: $0.nameZh) }
+        let posted = transactions.map {
+            (date: $0.date, type: $0.type, amount: $0.amount, currency: $0.currency, planned: $0.planned, categoryId: $0.categoryId, payee: $0.payee)
+        }
+        let plannedIncome = transactions.filter { $0.planned && $0.type == "income" }.map {
+            (date: $0.date, amount: $0.amount, currency: $0.currency, categoryId: $0.categoryId, payee: $0.payee, recurringId: str(txnRaw[$0.id]?["recurringId"]))
+        }
+        let plannedExpense = transactions.filter { $0.planned && $0.type == "expense" }.map {
+            (date: $0.date, amount: $0.amount, currency: $0.currency, recurringId: str(txnRaw[$0.id]?["recurringId"]))
+        }
+        let adhoc = rawRows("adhocBudgets").map {
+            (month: str($0["month"]), amount: num($0["amount"]), spent: num($0["spent"]))
+        }
+        return YearlyProjectionCalc.project(
+            plans: plans,
+            deposits: rawRows("deposits"),
+            year: year,
+            month0Now: month0Now,
+            today: asOfDay,
+            currentMonthCap: monthCap,
+            recurring: rawRows("recurring"),
+            posted: posted,
+            plannedIncome: plannedIncome,
+            plannedExpenseTxs: plannedExpense,
+            adhoc: adhoc,
+            categories: cats,
+            toHKD: { amt, ccy in self.toHKD(amt, ccy) }
+        )
+    }
+
+    func earliestRetire() -> EarliestRetire {
+        let investable = accounts.reduce(0.0) { sum, a in
+            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
+            // Self-occupied property stays out of spendable by default (exclude property group).
+            if a.group == "housing" || a.type == "property" { return sum }
+            return sum + toHKD(a.balance, a.currency)
+        }
+        let month = TodayPage.monthKey(Date())
+        let income = income(in: month)
+        let spend = spent(in: month)
+        let inputs = LifePlanCalc.parseLifePlan(
+            from: snapshot,
+            investableNow: investable,
+            monthlyIncome: income,
+            monthlySpend: spend
+        ) ?? LifePlanInputs(
+            currentAge: 40,
+            plannedRetireAge: 65,
+            planEndAge: 95,
+            investableNow: investable,
+            monthlyLifestyle: spend > 0 ? spend : 0,
+            monthlyIncomeNow: income,
+            monthlySpendNow: spend,
+            preReturn: 0.05,
+            postReturn: 0.03,
+            inflation: 0.02
+        )
+        return LifePlanCalc.earliestSustainableRetireAge(inputs)
     }
 
     func deleteTransaction(_ id: String) {
@@ -358,7 +514,7 @@ final class Book: ObservableObject {
             accounts[i].balance += delta
         }
         if tx.type == "expense" { bump(tx.accountId, -amt) }
-        else if tx.type == "income" { bump(tx.accountId, amt) }
+        else if tx.type == "income" || tx.type == "miles" { bump(tx.accountId, amt) }
         else if tx.type == "transfer" {
             bump(tx.accountId, -amt)
             if !tx.toAccountId.isEmpty {

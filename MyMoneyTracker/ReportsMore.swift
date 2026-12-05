@@ -91,10 +91,10 @@ struct ReportDetail: View {
                 case "balance": balance
                 case "living": living
                 case "travel": travel
-                case "deposits": summaryList(Copy.zh ? "定期存款" : "Deposits", "deposits")
+                case "deposits": DepositsReportView()
                 case "prices": summaryList(Copy.zh ? "持倉" : "Holdings", "holdings")
-                case "yearly": summaryList(Copy.zh ? "年度推算" : "Yearly plan", "yearlyPlans")
-                default: summaryList(Copy.zh ? "退休" : "Retirement", "retirementAccounts")
+                case "yearly": YearlyProjectionView()
+                default: RetirementReportView()
                 }
             }
             .padding(.bottom, 24)
@@ -907,7 +907,7 @@ struct MorePage: View {
                     PageTitle(title: Copy.zh ? "更多" : "More")
                     label(Copy.zh ? "每日" : "Daily")
                     links([
-                        ("regulars", Copy.zh ? "定期" : "Regulars", "wallet.pass"),
+                        ("regulars", Copy.zh ? "固定收支" : "Regulars", "wallet.pass"),
                         ("adhoc", Copy.zh ? "一次性" : "One-off", "calendar"),
                         ("wishlist", Copy.zh ? "想買" : "Wishlist", "bag"),
                     ])
@@ -923,6 +923,7 @@ struct MorePage: View {
                         ("categories", Copy.zh ? "分類" : "Categories", "folder"),
                     ])
                     label(Copy.zh ? "資料" : "Data")
+                    LedgerBridgeCard()
                     Card {
                         HStack(spacing: 12) {
                             Image(systemName: "icloud").foregroundStyle(Ink.accent).frame(width: 22)
@@ -1030,7 +1031,7 @@ struct MoreDetail: View {
     }
     private var title: String {
         switch key {
-        case "regulars": return Copy.zh ? "定期" : "Regulars"
+        case "regulars": return Copy.zh ? "固定收支" : "Regulars"
         case "adhoc": return Copy.zh ? "一次性" : "One-off"
         case "wishlist": return Copy.zh ? "想買" : "Wishlist"
         case "holdings": return Copy.zh ? "持倉" : "Holdings"

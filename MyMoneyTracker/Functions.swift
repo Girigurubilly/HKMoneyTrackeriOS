@@ -18,7 +18,8 @@ enum Records {
                 RecordField(key: "amount", zh: "金額", en: "Amount", number: true),
                 RecordField(key: "currency", zh: "貨幣", en: "Currency", number: false),
                 RecordField(key: "frequency", zh: "週期", en: "Frequency", number: false),
-                RecordField(key: "nextDate", zh: "下次日期", en: "Next date", number: false),
+                RecordField(key: "chargedDay", zh: "扣帳日", en: "Charged day", number: true),
+                RecordField(key: "nextDate", zh: "下次／錨點日期", en: "Next / anchor date", number: false),
             ]
         case "adhocBudgets":
             return [
@@ -178,7 +179,7 @@ struct RegularsBoard: View {
         VStack(alignment: .leading, spacing: 12) {
             Card {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.zh ? "本月定期" : "Regulars this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Copy.zh ? "本月固定收支" : "Regulars this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
                     Text((income - expense >= 0 ? "+" : "−") + Copy.money(abs(income - expense), "HKD"))
                         .font(.system(size: 28, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(income - expense >= 0 ? Ink.income : Ink.expense)
@@ -238,10 +239,13 @@ struct RegularsBoard: View {
         }
     }
     private func sum(_ rows: [[String: Any]], _ type: String, _ month: String) -> Double {
-        rows.filter { ($0["type"] as? String) == type }.reduce(0) { total, row in
-            let next = string(row["nextDate"])
-            guard next.isEmpty || next.hasPrefix(month) else { return total }
-            return total + book.toHKD(number(row["amount"]), string(row["currency"]).isEmpty ? "HKD" : string(row["currency"]))
+        let parts = month.split(separator: "-").compactMap { Int($0) }
+        guard parts.count >= 2 else { return 0 }
+        return rows.filter { ($0["type"] as? String) == type }.reduce(0) { total, row in
+            let times = RegularsCalc.occurrenceCount(row, year: parts[0], month0: parts[1] - 1)
+            guard times > 0 else { return total }
+            let ccy = string(row["currency"]).isEmpty ? "HKD" : string(row["currency"])
+            return total + book.toHKD(number(row["amount"]), ccy) * Double(times)
         }
     }
     private func string(_ value: Any?) -> String {
@@ -520,7 +524,12 @@ struct RecordEdit: View {
         case "type" where storeKey == "recurring":
             return [("expense", Copy.zh ? "支出" : "Expense"), ("income", Copy.zh ? "收入" : "Income"), ("transfer", Copy.zh ? "轉帳" : "Transfer")]
         case "frequency":
-            return [("monthly", Copy.zh ? "每月" : "Monthly"), ("yearly", Copy.zh ? "每年" : "Yearly"), ("weekly", Copy.zh ? "每週" : "Weekly")]
+            // New picks match live web: 每月 / 每季 / 每年. Keep weekly only when editing an existing weekly row.
+            var opts = [("monthly", Copy.zh ? "每月" : "Monthly"), ("quarterly", Copy.zh ? "每季" : "Quarterly"), ("yearly", Copy.zh ? "每年" : "Yearly")]
+            if (values["frequency"] ?? "") == "weekly" {
+                opts.insert(("weekly", Copy.zh ? "每週" : "Weekly"), at: 0)
+            }
+            return opts
         case "currency":
             return [("HKD", "HKD"), ("USD", "USD"), ("CNY", "CNY"), ("JPY", "JPY"), ("EUR", "EUR"), ("GBP", "GBP")]
         case "status":
@@ -585,6 +594,21 @@ struct RecordEdit: View {
             if row["accessRule"] == nil { row["accessRule"] = "age_based" }
             if row["contributionFrequency"] == nil { row["contributionFrequency"] = "monthly" }
             if row["withdrawalStrategy"] == nil { row["withdrawalStrategy"] = "do_not_use_in_projection" }
+        }
+        if storeKey == "recurring" {
+            let freq = string(row["frequency"]).isEmpty ? "monthly" : string(row["frequency"])
+            row["frequency"] = freq
+            let day = Int(PadMath.resolve(values["chargedDay"] ?? "1"))
+            let clamped = max(1, min(31, day == 0 ? RegularsCalc.chargedDay(of: row) : day))
+            row["chargedDay"] = clamped
+            let anchor: Int
+            if let next = row["nextDate"] as? String, next.count >= 7, let m = Int(next.dropFirst(5).prefix(2)) {
+                anchor = m - 1
+            } else {
+                anchor = max(0, (Int(TodayPage.monthKey(Date()).suffix(2)) ?? 1) - 1)
+            }
+            let today = TodayPage.dayKey(Date())
+            row["nextDate"] = RegularsCalc.nextDate(frequency: freq, chargedDay: clamped, anchorMonth0: anchor, today: today)
         }
         book.saveRow(storeKey, row)
         dismiss()
