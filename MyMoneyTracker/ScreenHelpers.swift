@@ -15,10 +15,7 @@ extension Book {
             toHKD: { amount, ccy in self.toHKD(amount, ccy) },
             isAdhocTxnSettled: { id in
                 self.transactions.contains { tx in
-                    !tx.planned && (
-                        (self.txnRaw[tx.id]?["adhocId"] as? String) == id
-                        || (self.txnRaw[tx.id]?["adhoc"] as? Bool == true && false)
-                    )
+                    !tx.planned && self.adhocId(for: tx.id) == id
                 } || adhoc.contains { row in
                     RegularsCalc.string(row["id"]) == id && !RegularsCalc.string(row["paidOn"]).isEmpty
                 }

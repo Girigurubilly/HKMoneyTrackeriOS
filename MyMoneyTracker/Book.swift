@@ -308,6 +308,10 @@ final class Book: ObservableObject {
         str(txnRaw[txnId]?["recurringId"])
     }
 
+    func adhocId(for txnId: String) -> String {
+        str(txnRaw[txnId]?["adhocId"])
+    }
+
     func rawRows(_ key: String) -> [[String: Any]] {
         if key == "mortgage", let one = snapshot[key] as? [String: Any], !(snapshot[key] is [[String: Any]]) {
             return [one]
