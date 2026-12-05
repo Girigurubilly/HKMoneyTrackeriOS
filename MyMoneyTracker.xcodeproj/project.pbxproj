@@ -26,6 +26,11 @@
 		A1C000000000000000000005 /* LifePlanCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000015 /* LifePlanCalc.swift */; };
 		A1C000000000000000000006 /* WebSnapshotIO.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000016 /* WebSnapshotIO.swift */; };
 		A1C000000000000000000007 /* PlanningViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000017 /* PlanningViews.swift */; };
+		A1C000000000000000000021 /* HoldingsCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000031 /* HoldingsCalc.swift */; };
+		A1C000000000000000000022 /* ReportSeriesCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000032 /* ReportSeriesCalc.swift */; };
+		A1C000000000000000000023 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000033 /* AppSettings.swift */; };
+		A1C000000000000000000024 /* HoldingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000034 /* HoldingsViews.swift */; };
+		A1C000000000000000000025 /* SettingsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000035 /* SettingsViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -51,6 +56,11 @@
 		A1C000000000000000000015 /* LifePlanCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/LifePlanCalc.swift; sourceTree = "<group>"; };
 		A1C000000000000000000016 /* WebSnapshotIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/WebSnapshotIO.swift; sourceTree = "<group>"; };
 		A1C000000000000000000017 /* PlanningViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlanningViews.swift; sourceTree = "<group>"; };
+		A1C000000000000000000031 /* HoldingsCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/HoldingsCalc.swift; sourceTree = "<group>"; };
+		A1C000000000000000000032 /* ReportSeriesCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/ReportSeriesCalc.swift; sourceTree = "<group>"; };
+		A1C000000000000000000033 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		A1C000000000000000000034 /* HoldingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HoldingsViews.swift; sourceTree = "<group>"; };
+		A1C000000000000000000035 /* SettingsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -79,6 +89,11 @@
 				A10000000000000000000012 /* LedgerStore.swift */,
 				A10000000000000000000019 /* Theme.swift */,
 				A1000000000000000000001A /* Book.swift */,
+				A1C000000000000000000031 /* HoldingsCalc.swift */,
+				A1C000000000000000000032 /* ReportSeriesCalc.swift */,
+				A1C000000000000000000033 /* AppSettings.swift */,
+				A1C000000000000000000034 /* HoldingsViews.swift */,
+				A1C000000000000000000035 /* SettingsViews.swift */,
 				A1C000000000000000000011 /* RegularsCalc.swift */,
 				A1C000000000000000000012 /* AddLinkParse.swift */,
 				A1C000000000000000000013 /* DepositInterestCalc.swift */,
@@ -188,6 +203,11 @@
 				A10000000000000000000022 /* LedgerStore.swift in Sources */,
 				A1000000000000000000002F /* Theme.swift in Sources */,
 				A1000000000000000000002A /* Book.swift in Sources */,
+				A1C000000000000000000021 /* HoldingsCalc.swift in Sources */,
+				A1C000000000000000000022 /* ReportSeriesCalc.swift in Sources */,
+				A1C000000000000000000023 /* AppSettings.swift in Sources */,
+				A1C000000000000000000024 /* HoldingsViews.swift in Sources */,
+				A1C000000000000000000025 /* SettingsViews.swift in Sources */,
 				A1C000000000000000000001 /* RegularsCalc.swift in Sources */,
 				A1C000000000000000000002 /* AddLinkParse.swift in Sources */,
 				A1C000000000000000000003 /* DepositInterestCalc.swift in Sources */,

@@ -92,7 +92,7 @@ struct ReportDetail: View {
                 case "living": living
                 case "travel": travel
                 case "deposits": DepositsReportView()
-                case "prices": summaryList(Copy.zh ? "持倉" : "Holdings", "holdings")
+                case "prices": PricesReportView()
                 case "yearly": YearlyProjectionView()
                 default: RetirementReportView()
                 }
@@ -388,6 +388,23 @@ struct ReportDetail: View {
             }
             fold(Copy.zh ? "收入來源" : "Income sources", Copy.money(income, "HKD"), open: $openIncome, rows: flowCats("income"))
             fold(Copy.zh ? "開支分類" : "Expense categories", Copy.money(spent, "HKD"), open: $openExpense, rows: flowCats("expense"))
+            flowMonthSeries
+        }
+    }
+    private var flowMonthSeries: some View {
+        let series = ReportSeriesCalc.monthsBack(6, income: { book.income(in: $0) }, spent: { book.spent(in: $0) })
+        return Card {
+            Text(Copy.zh ? "近 6 個月" : "Last 6 months").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 16).padding(.top, 12)
+            ForEach(series, id: \.key) { pt in
+                Hairline()
+                HStack {
+                    Text(pt.label).frame(width: 36, alignment: .leading).foregroundStyle(Ink.muted)
+                    Text(Copy.money(pt.income, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.income).monospacedDigit()
+                    Text(Copy.money(pt.expense, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.expense).monospacedDigit()
+                    Text((pt.net >= 0 ? "+" : "−") + Copy.money(abs(pt.net), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(pt.net >= 0 ? Ink.income : Ink.expense).monospacedDigit()
+                }
+                .font(.system(size: 13)).padding(.horizontal, 16).frame(minHeight: 36)
+            }
         }
     }
     private func flowSum(_ type: String) -> Double {
@@ -507,6 +524,8 @@ struct ReportDetail: View {
         }
         let last = months.last?.2 ?? 0
         let avg = months.isEmpty ? 0 : months.reduce(0) { $0 + $1.2 } / Double(months.count)
+        let lastInc = months.last?.1 ?? 0
+        let rate: Double? = lastInc > 0 ? (lastInc - last) / lastInc : nil
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
                 ForEach([3, 6, 12], id: \.self) { n in
@@ -526,36 +545,77 @@ struct ReportDetail: View {
             Card { TrendChart(rows: months).frame(height: 220).padding(16) }
             statLine(Copy.zh ? "最近一個月" : "Latest month", Copy.money(last, "HKD"), Ink.foreground)
             statLine(Copy.zh ? "平均開支" : "Average spend", Copy.money(avg, "HKD"), Ink.muted)
+            statLine(Copy.zh ? "最近儲蓄率" : "Latest savings rate", rate.map { String(format: "%.0f%%", $0 * 100) } ?? "—", (rate ?? 0) >= 0 ? Ink.income : Ink.expense)
         }
+    }
+    private func deltaLabel(_ p: Double?) -> String {
+        guard let p else { return "—" }
+        let sign = p >= 0 ? "+" : "−"
+        return "\(sign)\(String(format: "%.0f", abs(p) * 100))%"
+    }
+    private func yoyLabel(_ yoy: Double) -> String {
+        let sign = yoy >= 0 ? "+" : "−"
+        let pct = String(format: "%.1f", abs(yoy) * 100)
+        return Copy.zh ? "對比去年 \(sign)\(pct)%" : "\(sign)\(pct)% vs last year"
     }
     private var compare: some View {
         let year = Calendar.current.component(.year, from: Date())
-        let months = (1...12).map { m -> (String, Double, Double) in
-            let key = String(format: "%04d-%02d", year, m)
-            let prev = String(format: "%04d-%02d", year - 1, m)
-            return ("\(m)", book.spent(in: prev), book.spent(in: key))
-        }
+        let series = ReportSeriesCalc.yearCompare(year: year, spent: { book.spent(in: $0) }, income: { book.income(in: $0) })
+        let months = series.map { ("\($0.month)", $0.lastExp, $0.thisExp) }
+        let thisTotal = series.reduce(0) { $0 + $1.thisExp }
+        let lastTotal = series.reduce(0) { $0 + $1.lastExp }
+        let yoy: Double? = lastTotal > 0 ? (thisTotal - lastTotal) / lastTotal : nil
         return VStack(spacing: 12) {
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Copy.zh ? "今年開支合計" : "This year spend").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Copy.money(thisTotal, "HKD")).font(.system(size: 24, weight: .bold, design: .rounded)).monospacedDigit()
+                    if let yoy {
+                        Text(yoyLabel(yoy))
+                            .font(.system(size: 13))
+                            .foregroundStyle(yoy <= 0 ? Ink.income : Ink.expense)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
             Card { CompareBars(rows: months).frame(height: 180).padding(16) }
             Card {
                 HStack {
                     Text("").frame(width: 28)
-                    Text(Copy.zh ? "去年" : "Last year").frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint)
-                    Text(Copy.zh ? "今年" : "This year").frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground)
+                    Text(Copy.zh ? "去年" : "Last").frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint)
+                    Text(Copy.zh ? "今年" : "This").frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground)
+                    Text("%").frame(width: 52, alignment: .trailing).foregroundStyle(Ink.muted)
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
-                ForEach(1...12, id: \.self) { m in
-                    let key = String(format: "%04d-%02d", year, m)
-                    let prev = String(format: "%04d-%02d", year - 1, m)
+                ForEach(series, id: \.month) { row in
                     Hairline()
                     HStack {
-                        Text("\(m)").frame(width: 28, alignment: .leading).foregroundStyle(Ink.muted)
-                        Text(Copy.money(book.spent(in: prev), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
-                        Text(Copy.money(book.spent(in: key), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground).monospacedDigit()
+                        Text("\(row.month)").frame(width: 28, alignment: .leading).foregroundStyle(Ink.muted)
+                        Text(Copy.money(row.lastExp, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
+                        Text(Copy.money(row.thisExp, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground).monospacedDigit()
+                        Text(deltaLabel(row.deltaPct))
+                            .frame(width: 52, alignment: .trailing)
+                            .font(.system(size: 12))
+                            .foregroundStyle((row.deltaPct ?? 0) > 0 ? Ink.expense : Ink.income)
+                        .frame(width: 52, alignment: .trailing)
+                        .font(.system(size: 12))
                     }
                     .font(.system(size: 14)).padding(.horizontal, 16).frame(minHeight: 40)
+                }
+            }
+            Card {
+                Text(Copy.zh ? "收入對比" : "Income compare").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 16).padding(.top, 12)
+                ForEach(series, id: \.month) { row in
+                    Hairline()
+                    HStack {
+                        Text("\(row.month)").frame(width: 28, alignment: .leading).foregroundStyle(Ink.muted)
+                        Text(Copy.money(row.lastInc, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
+                        Text(Copy.money(row.thisInc, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.income).monospacedDigit()
+                    }
+                    .font(.system(size: 14)).padding(.horizontal, 16).frame(minHeight: 36)
                 }
             }
         }
@@ -921,6 +981,9 @@ struct MorePage: View {
                     label(Copy.zh ? "設定" : "Setup")
                     links([
                         ("categories", Copy.zh ? "分類" : "Categories", "folder"),
+                        ("appearance", Copy.appearance, "paintpalette"),
+                        ("security", Copy.security, "lock.shield"),
+                        ("prefs", Copy.setupPrefs, "slider.horizontal.3"),
                     ])
                     label(Copy.zh ? "資料" : "Data")
                     LedgerBridgeCard()
@@ -1020,6 +1083,14 @@ struct MoreDetail: View {
                     AdhocBoard()
                 } else if key == "wishlist" {
                     WishlistBoard()
+                } else if key == "holdings" {
+                    HoldingsPageView()
+                } else if key == "appearance" {
+                    AppearanceSettingsView()
+                } else if key == "security" {
+                    SecuritySettingsView()
+                } else if key == "prefs" {
+                    PreferencesSettingsView()
                 } else {
                     RecordBrowser(storeKey: storeKey)
                 }
@@ -1038,6 +1109,9 @@ struct MoreDetail: View {
         case "retireAccounts": return Copy.zh ? "退休帳戶" : "Retirement accounts"
         case "deposits": return Copy.zh ? "定期存款" : "Deposits"
         case "categories": return Copy.zh ? "分類" : "Categories"
+        case "appearance": return Copy.appearance
+        case "security": return Copy.security
+        case "prefs": return Copy.setupPrefs
         default: return Copy.zh ? "匯率" : "Exchange rates"
         }
     }

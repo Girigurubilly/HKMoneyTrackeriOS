@@ -24,3 +24,10 @@ Shortcuts 可以用：
 `https://girigurubilly.github.io/MoneyTracker/?add=expense&amount=AMOUNT&merchant=MERCHANT&card=CARD`
 
 或 `mymoneytracker://add?add=expense&amount=…`（確認後先入帳）。唔會用 WKWebView 載入 GitHub。
+
+
+## 外觀、使用模式、保安
+
+更多 → 外觀：主題、字級、標準／長輩／兒童模式。  
+更多 → 保安：Face ID／裝置密碼鎖定 App（原生 LocalAuthentication，唔開網頁）。  
+持倉同價格報表用 SwiftUI，唔再係純 RecordBrowser。

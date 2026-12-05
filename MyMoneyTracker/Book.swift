@@ -228,6 +228,21 @@ final class Book: ObservableObject {
         persist()
     }
 
+    func replaceRawRows(_ key: String, _ rows: [[String: Any]]) {
+        snapshot[key] = rows
+        if key == "trips" { reloadTrips() }
+        if key == "fxRates" { reloadRates() }
+        persist()
+    }
+
+    var budgetTargetMode: String {
+        get { str(snapshot["budgetTargetMode"], "all") }
+        set {
+            snapshot["budgetTargetMode"] = newValue
+            persist()
+        }
+    }
+
     func updateAccount(_ id: String, name: String, balance: Double, include: Bool) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
         accounts[index].name = name

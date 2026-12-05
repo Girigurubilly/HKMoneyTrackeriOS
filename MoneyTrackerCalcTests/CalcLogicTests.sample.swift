@@ -114,4 +114,24 @@ final class CalcLogicTests: XCTestCase {
         let result = LifePlanCalc.earliestSustainableRetireAge(plan)
         XCTAssertEqual(result.kind, .never)
     }
+
+    func testHoldingsNormalize() {
+        XCTAssertEqual(HoldingsCalc.normalizeSymbol(market: "hk", raw: "5"), "0005")
+        XCTAssertEqual(HoldingsCalc.normalizeSymbol(market: "us", raw: "aapl"), "AAPL")
+    }
+
+    func testHoldingsMarketValue() {
+        let rows = HoldingsCalc.parse([[
+            "id": "1", "symbol": "2800", "name": "Tracker", "market": "hk",
+            "quantity": 100, "currency": "HKD", "lastPrice": 20, "avgCost": 18
+        ]])
+        XCTAssertEqual(rows.first?.marketValue, 2000)
+        XCTAssertEqual(rows.first?.gain, 200)
+    }
+
+    func testReportSeriesMonths() {
+        let pts = ReportSeriesCalc.monthsBack(3, income: { _ in 10 }, spent: { _ in 4 })
+        XCTAssertEqual(pts.count, 3)
+        XCTAssertEqual(pts.last?.net, 6)
+    }
 }

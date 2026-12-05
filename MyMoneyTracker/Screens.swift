@@ -3,10 +3,13 @@ import UIKit
 
 struct AppShell: View {
     @EnvironmentObject private var book: Book
+    @ObservedObject private var settings = AppSettings.shared
     @State private var tab = 0
     @State private var adding = false
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
+        let _ = settings.paintTick
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && geo.size.height >= 520
             VStack(spacing: 0) {
@@ -19,8 +22,10 @@ struct AppShell: View {
             .frame(width: geo.size.width, height: geo.size.height)
             .background(Ink.background)
         }
+        .scaleEffect(settings.effectiveScale, anchor: .top)
         .sheet(isPresented: $adding) { AddSheet() }
         .overlay { if !book.ready { gate } }
+        .overlay { if settings.appLockEnabled && !settings.unlocked { LockGateView() } }
         .onAppear {
             if !book.ready { book.bootstrap() }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { askICloud() }
@@ -29,6 +34,13 @@ struct AppShell: View {
         .onChange(of: book.pendingAdd) { _ in
             if book.pendingAdd != nil { adding = true }
         }
+        .onChange(of: scenePhase) { phase in
+            if phase == .background { settings.lockNow() }
+        }
+        .onChange(of: settings.accessMode) { _ in
+            if tab >= tabs.count { tab = max(0, tabs.count - 1) }
+            settings.bumpPaint()
+        }
         .onReceive(NotificationCenter.default.publisher(for: .moneyTrackerOpenURL)) { note in
             if let url = note.object as? URL { book.applyAddLink(url) }
         }
@@ -36,7 +48,7 @@ struct AppShell: View {
 
     private var pages: some View {
         Group {
-            switch tab {
+            switch pageIndex(for: tab) {
             case 1: AssetsPage(adding: $adding)
             case 2: BudgetPage()
             case 3: ReportsPage()
@@ -93,13 +105,26 @@ struct AppShell: View {
         .overlay(alignment: .top) { Ink.line.frame(height: 1) }
     }
 
-    private var tabs: [(title: String, icon: String)] {[
-        (Copy.zh ? "今天" : "Today", "sun.max"),
-        (Copy.zh ? "資產" : "Assets", "creditcard"),
-        (Copy.zh ? "預算" : "Budget", "chart.pie"),
-        (Copy.zh ? "報表" : "Reports", "doc.text"),
-        (Copy.zh ? "更多" : "More", "ellipsis"),
-    ]}
+    private var tabs: [(title: String, icon: String)] {
+        var all: [(title: String, icon: String)] = [
+            (Copy.zh ? "今天" : "Today", "sun.max"),
+            (Copy.zh ? "資產" : "Assets", "creditcard"),
+            (Copy.zh ? "預算" : "Budget", "chart.pie"),
+            (Copy.zh ? "報表" : "Reports", "doc.text"),
+            (Copy.zh ? "更多" : "More", "ellipsis"),
+        ]
+        if settings.accessMode == .kid {
+            // Kids: Today, Assets, Budget, More (no deep reports)
+            all = [all[0], all[1], all[2], all[4]]
+        }
+        return all
+    }
+    private func pageIndex(for tabIndex: Int) -> Int {
+        if settings.accessMode == .kid {
+            return [0, 1, 2, 4][tabIndex]
+        }
+        return tabIndex
+    }
 
     private var gate: some View {
         ZStack {
@@ -516,9 +541,25 @@ struct SearchCover: View {
                 .padding(.horizontal, 20)
                 .padding(.bottom, 8)
             ScrollView {
-                if hits.isEmpty {
+                if !extraHits.isEmpty {
+                    Text(Copy.zh ? "相關" : "Matches").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 20).padding(.top, 12)
+                    Card {
+                        ForEach(Array(extraHits.enumerated()), id: \.offset) { index, row in
+                            if index > 0 { Hairline() }
+                            HStack {
+                                Text(row.0).font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.accent).frame(width: 64, alignment: .leading)
+                                Text(row.1).foregroundStyle(Ink.foreground).lineLimit(2)
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                if hits.isEmpty && extraHits.isEmpty {
                     Text(Copy.zh ? "搵唔到" : "No matches").foregroundStyle(Ink.muted).frame(maxWidth: .infinity).padding(.top, 32)
-                } else {
+                } else if !hits.isEmpty {
                     ForEach(grouped, id: \.0) { month, rows in
                         Text(month).font(.system(size: 15, weight: .heavy)).textCase(.uppercase).foregroundStyle(Ink.accent)
                             .padding(.horizontal, 20).padding(.top, 16)
@@ -535,12 +576,48 @@ struct SearchCover: View {
         .background(Ink.background)
     }
     private var hits: [Txn] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let list = book.transactions.filter { tx in
-            if q.isEmpty { return !tx.planned }
-            return !tx.planned && (tx.note.lowercased().contains(q) || tx.payee.lowercased().contains(q) || tx.payeeZh.lowercased().contains(q))
+            if tx.planned { return false }
+            if q.isEmpty { return true }
+            let cat = book.categories.first { $0.id == tx.categoryId }
+            let acc = book.accounts.first { $0.id == tx.accountId }
+            let hay = [tx.note, tx.payee, tx.payeeZh, cat?.name ?? "", cat?.nameZh ?? "", acc?.name ?? "", acc?.nameZh ?? "", tx.amount.description, tx.date]
+                .joined(separator: " ").lowercased()
+            return hay.contains(q)
         }
         return list.sorted { $0.date > $1.date }
+    }
+    private var extraHits: [(String, String)] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return [] }
+        var rows: [(String, String)] = []
+        for a in book.accounts where !a.hidden {
+            let title = Copy.name(a.name, a.nameZh)
+            if title.lowercased().contains(q) {
+                rows.append((Copy.zh ? "帳戶" : "Account", "\(title) · \(Copy.money(a.balance, a.currency))"))
+            }
+        }
+        for c in book.categories {
+            let title = Copy.name(c.name, c.nameZh)
+            if title.lowercased().contains(q) {
+                rows.append((Copy.zh ? "分類" : "Category", title))
+            }
+        }
+        for row in book.rawRows("recurring") {
+            let title = (row["label"] as? String) ?? (row["name"] as? String) ?? ""
+            let titleZh = (row["labelZh"] as? String) ?? (row["nameZh"] as? String) ?? ""
+            let name = Copy.name(title, titleZh)
+            if name.lowercased().contains(q) {
+                rows.append((Copy.zh ? "固定收支" : "Regular", name))
+            }
+        }
+        for h in HoldingsCalc.parse(book.rawRows("holdings")) {
+            if h.symbol.lowercased().contains(q) || h.name.lowercased().contains(q) {
+                rows.append((Copy.holdings, "\(h.title) · \(Copy.money(h.lastPrice, h.currency))"))
+            }
+        }
+        return Array(rows.prefix(12))
     }
     private var grouped: [(String, [Txn])] {
         var order: [String] = []
@@ -976,6 +1053,12 @@ struct BudgetPage: View {
     @State private var newRecord: RowPick? = nil
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
+    private var unusedExpenseCategories: [Cat] {
+        let used = Set(rows.map(\.categoryId))
+        return book.categories.filter { cat in
+            cat.kind == "expense" && cat.parentId.isEmpty && !used.contains(cat.id)
+        }.sorted { $0.sortOrder < $1.sortOrder }
+    }
     var body: some View {
         let _ = book.localeTick
         let spent = book.spent(in: month)
@@ -1100,24 +1183,30 @@ struct BudgetPage: View {
                     Card {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { index, cap in
                             if index > 0 { Hairline() }
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    if editing {
-                                        Button { nudge(cap, -1) } label: { Image(systemName: "chevron.up") }
-                                        Button { nudge(cap, 1) } label: { Image(systemName: "chevron.down") }
-                                    }
-                                    Text(title(cap)).foregroundStyle(Ink.foreground)
-                                    Spacer()
-                                    Text(Copy.money(book.spent(in: month, category: cap.categoryId), "HKD")).foregroundStyle(Ink.foreground).monospacedDigit()
-                                }
-                                Track(value: cap.monthly > 0 ? book.spent(in: month, category: cap.categoryId) / cap.monthly : 0, tint: book.spent(in: month, category: cap.categoryId) > cap.monthly ? Ink.expense : Ink.income)
-                                Text(Copy.money(cap.monthly, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                            }
-                            .padding(16)
+                            budgetCapRow(cap, editing: editing)
+
                         }
                     }
                     .padding(.top, 8)
                 }
+                if !unusedExpenseCategories.isEmpty {
+                    Text(Copy.zh ? "未設預算嘅開支分類" : "Expense categories without a budget")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 20).padding(.top, 12)
+                    Card {
+                        ForEach(Array(unusedExpenseCategories.prefix(8))) { cat in
+                            HStack {
+                                Text(Copy.name(cat.name, cat.nameZh)).foregroundStyle(Ink.foreground)
+                                Spacer()
+                                Button { book.addBudget(categoryId: cat.id, monthly: 0) } label: {
+                                    Text(Copy.zh ? "加入" : "Add").foregroundStyle(Ink.accent)
+                                }
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
+                }
+
                 sectionHead(Copy.zh ? "定期" : "Regulars") { newRecord = RowPick(id: "recurring") }
                 recordPreview("recurring")
             }
@@ -1150,7 +1239,35 @@ struct BudgetPage: View {
             }
         }
     }
-    private func title(_ cap: Cap) -> String {
+    private func budgetCapRow(_ cap: Cap, editing: Bool) -> some View {
+        let used = book.spent(in: month, category: cap.categoryId)
+        let left = cap.monthly - used
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if editing {
+                    Button { nudge(cap, -1) } label: { Image(systemName: "chevron.up") }
+                    Button { nudge(cap, 1) } label: { Image(systemName: "chevron.down") }
+                }
+                Text(title(cap)).foregroundStyle(Ink.foreground)
+                Spacer()
+                Text(Copy.money(used, "HKD")).foregroundStyle(Ink.foreground).monospacedDigit()
+            }
+            Track(value: cap.monthly > 0 ? min(used / max(cap.monthly, 0.01), 1.5) : 0, tint: used > cap.monthly ? Ink.expense : Ink.income)
+            HStack {
+                Text(Copy.zh ? "上限 \(Copy.money(cap.monthly, "HKD"))" : "Cap \(Copy.money(cap.monthly, "HKD"))")
+                Spacer()
+                if cap.monthly > 0 {
+                    Text(left >= 0 ? "\(Copy.leftOfCap) \(Copy.money(left, "HKD"))" : "\(Copy.overCap) \(Copy.money(abs(left), "HKD"))")
+                        .foregroundStyle(left >= 0 ? Ink.income : Ink.expense)
+                    Text(String(format: "· %.0f%% %@", (used / max(cap.monthly, 0.01)) * 100, Copy.ofCap)).foregroundStyle(Ink.muted)
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Ink.muted)
+        }
+        .padding(16)
+    }
+        private func title(_ cap: Cap) -> String {
         if let cat = book.categories.first(where: { $0.id == cap.categoryId }) { return Copy.name(cat.name, cat.nameZh) }
         return Copy.name(cap.label, cap.labelZh)
     }

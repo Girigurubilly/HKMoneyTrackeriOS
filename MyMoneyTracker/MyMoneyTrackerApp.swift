@@ -9,13 +9,16 @@ extension Notification.Name {
 struct MyMoneyTrackerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var book = Book()
+    @ObservedObject private var settings = AppSettings.shared
 
     var body: some Scene {
         WindowGroup {
             AppShell()
                 .environmentObject(book)
+                .environmentObject(settings)
                 .background(OrientationAnchor())
                 .tint(Ink.accent)
+                .id(settings.paintTick)
                 .onOpenURL { url in
                     // Native URL handler for Wallet Shortcuts / Universal Links — does not open a webview.
                     book.applyAddLink(url)
