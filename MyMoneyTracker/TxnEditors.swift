@@ -307,7 +307,9 @@ struct AdhocComposerSheet: View {
         else { row["tripId"] = tripId }
         book.saveRow("adhocBudgets", row)
         if isNew, postNow, iso == today {
-            book.addTransaction(
+            // addTransaction+syncAdhocBudget reuses this row via amount+date+label match
+            // (and sets paidOn + adhocId link); avoid a second unpaid twin.
+            let txnId = book.addTransaction(
                 type: "expense",
                 amount: amt,
                 accountId: accountId,
@@ -318,10 +320,10 @@ struct AdhocComposerSheet: View {
                 tripId: tripId,
                 adhoc: true,
                 planned: false,
-                currency: currency
+                currency: currency,
+                time: time
             )
-            row["paidOn"] = today
-            book.saveRow("adhocBudgets", row)
+            _ = txnId
         }
         dismiss()
     }

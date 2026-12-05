@@ -389,17 +389,68 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func updateTransaction(_ id: String, amount: Double, date: String, note: String, categoryId: String) {
+    func updateTransaction(
+        _ id: String,
+        amount: Double,
+        date: String,
+        note: String,
+        categoryId: String,
+        accountId: String? = nil,
+        toAccountId: String? = nil,
+        type: String? = nil,
+        currency: String? = nil,
+        tripId: String? = nil,
+        time: String? = nil,
+        planned: Bool? = nil,
+        adhoc: Bool? = nil,
+        housing: Bool? = nil
+    ) {
         guard let index = transactions.firstIndex(where: { $0.id == id }) else { return }
-        apply(transactions[index], sign: -1)
+        let wasPlanned = transactions[index].planned
+        if !wasPlanned { apply(transactions[index], sign: -1) }
         transactions[index].amount = amount
         transactions[index].date = date
         transactions[index].note = note
         transactions[index].payee = note
         transactions[index].payeeZh = note
         transactions[index].categoryId = categoryId
-        apply(transactions[index], sign: 1)
-        persist()
+        if let accountId { transactions[index].accountId = accountId }
+        if let toAccountId { transactions[index].toAccountId = toAccountId }
+        if let type { transactions[index].type = type }
+        if let currency { transactions[index].currency = currency }
+        if let planned { transactions[index].planned = planned }
+        var raw = txnRaw[id] ?? [:]
+        if let tripId {
+            if tripId.isEmpty { raw.removeValue(forKey: "tripId") } else { raw["tripId"] = tripId }
+        }
+        if let time {
+            if time.isEmpty { raw.removeValue(forKey: "time") } else { raw["time"] = time }
+        }
+        if let housing {
+            if housing { raw["housing"] = true } else { raw.removeValue(forKey: "housing") }
+        }
+        let nextPlanned = transactions[index].planned
+        if nextPlanned { raw["planned"] = true } else { raw.removeValue(forKey: "planned") }
+        txnRaw[id] = raw
+        if !nextPlanned { apply(transactions[index], sign: 1) }
+        if let adhoc {
+            syncAdhocBudget(
+                txnId: id,
+                enabled: adhoc && transactions[index].type == "expense",
+                label: note.isEmpty
+                    ? (categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "")
+                    : note,
+                amount: amount,
+                currency: transactions[index].currency,
+                date: date,
+                categoryId: categoryId,
+                accountId: transactions[index].accountId,
+                tripId: tripId ?? self.tripId(of: id),
+                paid: !nextPlanned
+            )
+        } else {
+            persist()
+        }
     }
 
     func saveCategory(id: String?, name: String, kind: String, parentId: String, icon: String) {
@@ -715,7 +766,8 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil, recurringId: String = "") {
+    @discardableResult
+    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil, recurringId: String = "", time: String = "", housing: Bool = false) -> String {
         let id = UUID().uuidString
         let ccy = currency ?? accounts.first { $0.id == accountId }?.currency ?? "HKD"
         let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
@@ -723,12 +775,133 @@ final class Book: ObservableObject {
         transactions.insert(tx, at: 0)
         var raw: [String: Any] = ["createdAt": ISO8601DateFormatter().string(from: Date())]
         if !tripId.isEmpty { raw["tripId"] = tripId }
+        if !time.isEmpty { raw["time"] = time }
+        if housing { raw["housing"] = true }
         if adhoc { raw["adhoc"] = true }
         if planned { raw["planned"] = true }
         if !recurringId.isEmpty { raw["recurringId"] = recurringId }
         if type == "miles" { raw["milesType"] = "earn" }
         txnRaw[id] = raw
         if !planned { apply(tx, sign: 1) }
+        if adhoc && type == "expense" {
+            syncAdhocBudget(
+                txnId: id,
+                enabled: true,
+                label: label,
+                amount: amount,
+                currency: ccy,
+                date: date,
+                categoryId: categoryId,
+                accountId: accountId,
+                tripId: tripId,
+                paid: !planned
+            )
+        } else {
+            persist()
+        }
+        return id
+    }
+
+    /// Walk category → parent for `adhocDefault` (web `infersAdhoc`).
+    func infersAdhoc(categoryId: String) -> Bool {
+        guard !categoryId.isEmpty else { return false }
+        var cur = categoryId
+        var seen = Set<String>()
+        while !cur.isEmpty, !seen.contains(cur) {
+            seen.insert(cur)
+            if catRaw[cur]?["adhocDefault"] != nil {
+                return RawDict.bool(catRaw[cur]?["adhocDefault"])
+            }
+            cur = categories.first { $0.id == cur }?.parentId ?? ""
+        }
+        return false
+    }
+
+    func txnTime(of id: String) -> String {
+        str(txnRaw[id]?["time"])
+    }
+
+    func txnIsAdhoc(_ id: String) -> Bool {
+        RawDict.bool(txnRaw[id]?["adhoc"])
+    }
+
+    func txnIsHousing(_ id: String) -> Bool {
+        RawDict.bool(txnRaw[id]?["housing"])
+    }
+
+    /// Keep `adhocBudgets` in sync with an expense flagged adhoc (Billy / mock pairing).
+    /// Match existing row by stored `adhocId`, else by amount+date+label to avoid duplicates.
+    func syncAdhocBudget(
+        txnId: String,
+        enabled: Bool,
+        label: String,
+        amount: Double,
+        currency: String,
+        date: String,
+        categoryId: String,
+        accountId: String,
+        tripId: String,
+        paid: Bool
+    ) {
+        if !enabled {
+            let linked = adhocId(for: txnId)
+            if !linked.isEmpty {
+                deleteRow("adhocBudgets", linked)
+            } else {
+                let rows = rawRows("adhocBudgets")
+                if let hit = rows.first(where: { row in
+                    abs(RawDict.number(row["amount"]) - amount) < 0.01
+                        && RawDict.text(row["date"]) == date
+                        && (RawDict.text(row["label"]) == label || RawDict.text(row["labelZh"]) == label)
+                }) {
+                    let rid = RawDict.text(hit["id"])
+                    if !rid.isEmpty { deleteRow("adhocBudgets", rid) }
+                }
+            }
+            var raw = txnRaw[txnId] ?? [:]
+            raw.removeValue(forKey: "adhoc")
+            raw.removeValue(forKey: "adhocId")
+            txnRaw[txnId] = raw
+            persist()
+            return
+        }
+        let rows = rawRows("adhocBudgets")
+        let linked = adhocId(for: txnId)
+        let matchId: String = {
+            if !linked.isEmpty, rows.contains(where: { RawDict.text($0["id"]) == linked }) {
+                return linked
+            }
+            if let hit = rows.first(where: { row in
+                abs(RawDict.number(row["amount"]) - amount) < 0.01
+                    && RawDict.text(row["date"]) == date
+                    && (RawDict.text(row["label"]) == label || RawDict.text(row["labelZh"]) == label)
+            }) {
+                return RawDict.text(hit["id"])
+            }
+            return "a-" + String(Int(Date().timeIntervalSince1970 * 1000))
+        }()
+        var row: [String: Any] = rows.first { RawDict.text($0["id"]) == matchId } ?? [:]
+        row["id"] = matchId
+        row["label"] = label
+        row["labelZh"] = label
+        row["amount"] = amount
+        row["currency"] = currency.isEmpty ? "HKD" : currency
+        row["month"] = String(date.prefix(7))
+        row["date"] = date
+        if !categoryId.isEmpty { row["categoryId"] = categoryId }
+        else { row.removeValue(forKey: "categoryId") }
+        if !accountId.isEmpty { row["accountId"] = accountId }
+        else { row.removeValue(forKey: "accountId") }
+        if !tripId.isEmpty { row["tripId"] = tripId }
+        else { row.removeValue(forKey: "tripId") }
+        if paid { row["paidOn"] = date } else { row.removeValue(forKey: "paidOn") }
+        var list = rows.filter { RawDict.text($0["id"]) != matchId }
+        list.append(row)
+        replaceRawRows("adhocBudgets", list)
+        var raw = txnRaw[txnId] ?? [:]
+        raw["adhoc"] = true
+        raw["adhocId"] = matchId
+        txnRaw[txnId] = raw
         persist()
     }
 
@@ -845,9 +1018,15 @@ final class Book: ObservableObject {
 
     func deleteTransaction(_ id: String) {
         guard let tx = transactions.first(where: { $0.id == id }) else { return }
-        apply(tx, sign: -1)
+        let linked = adhocId(for: id)
+        if !tx.planned { apply(tx, sign: -1) }
         transactions.removeAll { $0.id == id }
         txnRaw[id] = nil
+        if !linked.isEmpty {
+            // Drop the paired one-off when the expense is deleted.
+            var rows = rawRows("adhocBudgets").filter { RawDict.text($0["id"]) != linked }
+            replaceRawRows("adhocBudgets", rows)
+        }
         persist()
     }
 

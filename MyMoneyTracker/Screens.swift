@@ -823,68 +823,296 @@ struct TxLine: View {
 struct TxDetail: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var settings = AppSettings.shared
     let tx: Txn
+
+    @State private var kind = "expense"
     @State private var amount = ""
-    @State private var day = ""
-    @State private var note = ""
+    @State private var currency = "HKD"
+    @State private var accountId = ""
+    @State private var toAccountId = ""
     @State private var categoryId = ""
+    @State private var note = ""
+    @State private var day = ""
+    @State private var time = clockNow()
+    @State private var paid = true
+    @State private var tripId = ""
+    @State private var adhoc = false
+    @State private var housing = false
+    @State private var doSplit = false
+    @State private var principal = ""
+    @State private var interest = ""
+    @State private var destAmount = ""
+    @State private var amountField = "amount"
+    @State private var extra = ""
+    @State private var pickCat = false
+    @State private var pickAccount = false
+    @State private var pickTo = false
+    @State private var pickCurrency = false
+    @State private var pickTrip = false
+    @State private var seeded = false
+
+    private var kid: Bool { settings.accessMode == .kid }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Button { dismiss() } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
-                    Text(Copy.zh ? "交易" : "Transaction").font(.system(size: 20, weight: .bold))
-                    Spacer()
-                    Button(Copy.zh ? "儲存" : "Save") {
-                        book.updateTransaction(tx.id, amount: PadMath.resolve(amount), date: day, note: note, categoryId: categoryId)
-                        dismiss()
-                    }.foregroundStyle(Ink.accent)
-                }
-                .padding(.horizontal, 8)
-                Card {
-                    HStack {
-                        Text(Copy.zh ? "金額" : "Amount").foregroundStyle(Ink.muted)
-                        TextField("0", text: $amount).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
-                    }.padding(16)
-                    Hairline()
-                    HStack {
-                        Text(Copy.zh ? "日期" : "Date").foregroundStyle(Ink.muted)
-                        TextField("yyyy-MM-dd", text: $day).multilineTextAlignment(.trailing)
-                    }.padding(16)
-                    Hairline()
-                    HStack {
-                        Text(Copy.zh ? "備註" : "Note").foregroundStyle(Ink.muted)
-                        TextField(Copy.zh ? "可留空" : "Optional", text: $note).multilineTextAlignment(.trailing)
-                    }.padding(16)
-                    Hairline()
-                    HStack {
-                        Text(Copy.zh ? "分類" : "Category").foregroundStyle(Ink.muted)
-                        Spacer()
-                        Text(book.categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "無" : "None")).foregroundStyle(Ink.accent)
-                    }.padding(16)
-                }
-                if tx.type != "transfer" {
-                    CategoryGrid(kind: tx.type == "income" ? "income" : "expense", selected: $categoryId)
-                        .padding(.horizontal, 12)
-                }
-                Button { book.deleteTransaction(tx.id); dismiss() } label: {
-                    Text(Copy.zh ? "刪除" : "Delete").frame(maxWidth: .infinity).frame(height: 48)
-                }
-                .foregroundStyle(Ink.expense)
-                .background(Ink.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .padding(.horizontal, 16)
+        let _ = book.localeTick
+        ZStack {
+            if pickCat && kind != "transfer" && kind != "miles" {
+                CategoryPickPage(
+                    kind: kind == "income" ? "income" : "expense",
+                    selectedId: $categoryId,
+                    txKind: $kind,
+                    onCancel: { pickCat = false },
+                    onPicked: { cat in
+                        pickCat = false
+                        if book.infersAdhoc(categoryId: cat.id) { adhoc = true }
+                    },
+                    showEdit: true
+                )
+            } else {
+                composer
             }
         }
         .background(Ink.background)
         .navigationBarBackButtonHidden(true)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear {
-            amount = tx.amount == tx.amount.rounded() ? String(Int(tx.amount)) : String(tx.amount)
-            day = tx.date
-            note = tx.note.isEmpty ? tx.payee : tx.note
-            categoryId = tx.categoryId
+        .onAppear(perform: seed)
+        .sheet(isPresented: $pickAccount) { accountPicker($accountId, $pickAccount) }
+        .sheet(isPresented: $pickTo) { accountPicker($toAccountId, $pickTo) }
+        .sheet(isPresented: $pickCurrency) { currencyPicker }
+        .sheet(isPresented: $pickTrip) { tripPicker }
+        .onChange(of: kind) { _, _ in
+            if kind == "transfer" || kind == "miles" { pickCat = false }
+            if kind == "income" { doSplit = false; adhoc = false }
         }
+    }
+
+    private var composer: some View {
+        ComposerShellView(
+            header: ComposerHeaderBar(
+                center: AnyView(ComposerTypeMenu(kind: $kind)),
+                onCancel: { dismiss() },
+                onSave: save
+            ),
+            keypad: AnyView(
+                AmountKeypad(value: activeAmount, currency: currency, onCurrencyTap: { pickCurrency = true }, short: false)
+            )
+        ) {
+            if kind == "transfer" {
+                ComposerAccountLine(label: Copy.zh ? "由" : "From", accountId: $accountId, onPick: { pickAccount = true }, amount: amount, currency: currency, amountActive: amountField == "amount", onAmount: { amountField = "amount" })
+                ComposerAccountLine(label: Copy.zh ? "到" : "To", accountId: $toAccountId, onPick: { pickTo = true }, amount: destAmount.isEmpty ? amount : destAmount, currency: currency, amountActive: amountField == "dest", onAmount: { amountField = "dest" })
+            } else if kind == "miles" {
+                ComposerAccountLine(label: Copy.zh ? "里程帳戶" : "Miles account", accountId: $accountId, onPick: { pickAccount = true }, amount: amount, currency: "MILES", amountActive: true, onAmount: { amountField = "amount" })
+            } else {
+                ComposerAccountLine(label: ComposerCopy.account, accountId: $accountId, onPick: { pickAccount = true })
+                ComposerCategoryAmountRow(categoryId: categoryId, amount: $amount, currency: currency, active: amountField == "amount", onCategory: { pickCat = true }, onAmount: { amountField = "amount" })
+            }
+            ComposerDatePaidRow(day: $day, time: $time, paid: $paid, showTime: true)
+            if doSplit {
+                HStack {
+                    Text(Copy.zh ? "本金" : "Principal").foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button { amountField = "principal" } label: {
+                        Text(displayAmount(principal, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "principal" ? Ink.accent : Ink.foreground).monospacedDigit()
+                    }
+                }
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                HStack {
+                    Text(Copy.zh ? "利息" : "Interest").foregroundStyle(Ink.muted)
+                    Spacer()
+                    Button { amountField = "interest" } label: {
+                        Text(displayAmount(interest, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "interest" ? Ink.accent : Ink.foreground).monospacedDigit()
+                    }
+                }
+                .padding(.horizontal, 16).frame(minHeight: 44)
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+            }
+            ComposerExtraBar(
+                noteOn: extra == "note" || !note.isEmpty,
+                tripOn: !tripId.isEmpty || extra == "trip",
+                housingOn: housing,
+                splitOn: doSplit,
+                adhocOn: adhoc,
+                showTrip: kind != "miles",
+                showHousing: kind == "expense" || kind == "transfer",
+                showSplit: kind == "expense" || kind == "transfer",
+                showAdhoc: kind == "expense",
+                onNote: { extra = extra == "note" ? "" : "note" },
+                onTrip: { pickTrip = true },
+                onHousing: { housing.toggle() },
+                onSplit: { doSplit.toggle() },
+                onAdhoc: { adhoc.toggle() }
+            )
+            if extra == "note" || !note.isEmpty {
+                TextField(ComposerCopy.notePayee, text: $note)
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                    .onAppear { if extra.isEmpty { extra = "note" } }
+            }
+            Button {
+                book.deleteTransaction(tx.id)
+                dismiss()
+            } label: {
+                Text(Copy.zh ? "刪除" : "Delete")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Ink.expense)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 48)
+                    .background(Ink.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+            .buttonStyle(PressStyle())
+        }
+    }
+
+    private var activeAmount: Binding<String> {
+        Binding(
+            get: {
+                switch amountField {
+                case "dest": return destAmount
+                case "principal": return principal
+                case "interest": return interest
+                default: return amount
+                }
+            },
+            set: { v in
+                switch amountField {
+                case "dest": destAmount = v
+                case "principal": principal = v
+                case "interest": interest = v
+                default: amount = v
+                }
+            }
+        )
+    }
+
+    private func seed() {
+        guard !seeded else { return }
+        seeded = true
+        kind = tx.type
+        amount = tx.amount == tx.amount.rounded() ? String(Int(tx.amount)) : String(tx.amount)
+        currency = tx.currency.isEmpty || tx.currency == "MILES" ? (book.accounts.first { $0.id == tx.accountId }?.currency ?? "HKD") : tx.currency
+        if tx.type == "miles" { currency = "MILES" }
+        accountId = tx.accountId
+        toAccountId = tx.toAccountId
+        categoryId = tx.categoryId
+        note = tx.note.isEmpty ? tx.payee : tx.note
+        if !note.isEmpty { extra = "note" }
+        day = tx.date
+        let savedTime = book.txnTime(of: tx.id)
+        time = savedTime.isEmpty ? clockNow() : savedTime
+        paid = !tx.planned
+        tripId = book.tripId(of: tx.id)
+        adhoc = book.txnIsAdhoc(tx.id) || book.infersAdhoc(categoryId: tx.categoryId)
+        housing = book.txnIsHousing(tx.id)
+        if toAccountId.isEmpty {
+            toAccountId = book.accounts.first { $0.type == "mortgage" }?.id
+                ?? moneyAccounts(book).first { $0.id != accountId }?.id ?? ""
+        }
+    }
+
+    private func save() {
+        let amt = PadMath.resolve(amount)
+        guard amt > 0 else { return }
+        guard !accountId.isEmpty else { return }
+        if doSplit {
+            let p = PadMath.resolve(principal)
+            let i = PadMath.resolve(interest)
+            let pAmt = p > 0 ? p : max(0, amt - i)
+            let iAmt = i > 0 ? i : max(0, amt - pAmt)
+            book.deleteTransaction(tx.id)
+            book.addMortgageSplit(principal: pAmt, interest: iAmt, accountId: accountId, toAccountId: toAccountId, date: day, note: note, principalCategoryId: categoryId, interestCategoryId: categoryId)
+            dismiss()
+            return
+        }
+        let ccy = kind == "miles" ? "MILES" : currency
+        book.updateTransaction(
+            tx.id,
+            amount: amt,
+            date: day,
+            note: note,
+            categoryId: kind == "transfer" ? "" : categoryId,
+            accountId: accountId,
+            toAccountId: kind == "transfer" ? toAccountId : "",
+            type: kind,
+            currency: ccy,
+            tripId: tripId,
+            time: time,
+            planned: !paid,
+            adhoc: kind == "expense" ? adhoc : false,
+            housing: housing
+        )
+        dismiss()
+    }
+
+    private func accountPicker(_ binding: Binding<String>, _ show: Binding<Bool>) -> some View {
+        let accounts = kind == "miles"
+            ? book.accounts.filter { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }
+            : moneyAccounts(book, kid: kid)
+        let groups: [ComposerChoiceGroup] = {
+            if kind == "miles" {
+                return [ComposerChoiceGroup(
+                    id: "miles",
+                    title: "",
+                    items: accounts.map { ComposerChoiceItem(id: $0.id, title: Copy.name($0.name, $0.nameZh)) }
+                )]
+            }
+            return ComposerChoiceSheet.accountGroups(from: book).map { g in
+                ComposerChoiceGroup(
+                    id: g.id,
+                    title: g.title,
+                    items: g.items.filter { id in accounts.contains { $0.id == id.id } }
+                )
+            }.filter { !$0.items.isEmpty }
+        }()
+        return ComposerChoiceSheet(
+            title: ComposerCopy.account,
+            selectedId: binding.wrappedValue,
+            groups: groups,
+            onCancel: { show.wrappedValue = false },
+            onSelect: { id in
+                binding.wrappedValue = id
+                if let acc = book.accounts.first(where: { $0.id == id }), acc.currency != "MILES", kind != "miles" {
+                    currency = acc.currency
+                }
+                show.wrappedValue = false
+            }
+        )
+    }
+
+    private var currencyPicker: some View {
+        ComposerChoiceSheet(
+            title: Copy.zh ? "貨幣" : "Currency",
+            selectedId: currency,
+            items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+            onCancel: { pickCurrency = false },
+            onSelect: { currency = $0; pickCurrency = false }
+        )
+    }
+
+    private var tripPicker: some View {
+        var items = [ComposerChoiceItem(id: "", title: Copy.zh ? "無" : "None")]
+        items += book.trips.map {
+            ComposerChoiceItem(
+                id: $0.id,
+                title: Copy.name($0.name, $0.nameZh),
+                detail: [$0.start, $0.end].filter { !$0.isEmpty }.joined(separator: " → ")
+            )
+        }
+        return ComposerChoiceSheet(
+            title: ComposerCopy.trip,
+            selectedId: tripId,
+            items: items,
+            onCancel: { pickTrip = false },
+            onSelect: { id in
+                tripId = id
+                pickTrip = false
+            }
+        )
     }
 }
 

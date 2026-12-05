@@ -281,7 +281,11 @@ struct AddSheet: View {
                     selectedId: $categoryId,
                     txKind: $kind,
                     onCancel: { dismiss() },
-                    onPicked: { _ in pickCat = false },
+                    onPicked: { cat in
+                        pickCat = false
+                        // Web `infersAdhoc`: category (or parent) adhocDefault turns the chip on.
+                        if book.infersAdhoc(categoryId: cat.id) { adhoc = true }
+                    },
                     showEdit: true
                 )
             } else {
@@ -446,7 +450,7 @@ struct AddSheet: View {
         guard amt > 0 else { return }
         guard !accountId.isEmpty else { return }
         if kind == "transfer" {
-            book.addTransaction(type: "transfer", amount: amt, accountId: accountId, toAccountId: toAccountId, categoryId: "", date: day, note: note, tripId: tripId, planned: !paid, currency: currency)
+            book.addTransaction(type: "transfer", amount: amt, accountId: accountId, toAccountId: toAccountId, categoryId: "", date: day, note: note, tripId: tripId, planned: !paid, currency: currency, time: time)
         } else if doSplit {
             let p = PadMath.resolve(principal)
             let i = PadMath.resolve(interest)
@@ -455,7 +459,7 @@ struct AddSheet: View {
             book.addMortgageSplit(principal: pAmt, interest: iAmt, accountId: accountId, toAccountId: toAccountId, date: day, note: note, principalCategoryId: categoryId, interestCategoryId: categoryId)
         } else {
             let ccy = kind == "miles" ? "MILES" : currency
-            book.addTransaction(type: kind, amount: amt, accountId: accountId, toAccountId: "", categoryId: categoryId, date: day, note: note, tripId: tripId, adhoc: adhoc, planned: !paid, currency: ccy)
+            book.addTransaction(type: kind, amount: amt, accountId: accountId, toAccountId: "", categoryId: categoryId, date: day, note: note, tripId: tripId, adhoc: adhoc, planned: !paid, currency: ccy, time: time, housing: housing)
         }
         dismiss()
     }
