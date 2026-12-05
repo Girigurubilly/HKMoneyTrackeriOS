@@ -1379,69 +1379,23 @@ struct AssetsPage: View {
 }
 
 struct NewAccountSheet: View {
-    @EnvironmentObject private var book: Book
-    @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var type = "current"
-    @State private var currency = "HKD"
-    @State private var balance = "0"
-    private let types = [("current", "往來", "Current"), ("savings", "儲蓄", "Savings"), ("credit", "信用卡", "Credit"), ("investment", "投資", "Investment"), ("property", "物業", "Property"), ("other_asset", "其他", "Other")]
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
-                Spacer()
-                Text(Copy.zh ? "新帳戶" : "New account").font(.system(size: 17, weight: .semibold))
-                Spacer()
-                Button(Copy.zh ? "加入" : "Add") {
-                    book.addAccount(name: name.isEmpty ? (Copy.zh ? "帳戶" : "Account") : name, type: type, currency: currency, balance: PadMath.resolve(balance))
-                    dismiss()
-                }.foregroundStyle(Ink.accent)
-            }
-            .padding(16)
-            .background(Ink.elevated)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Card {
-                        TextField(Copy.zh ? "名稱" : "Name", text: $name).padding(16)
-                    }
-                    Text(Copy.zh ? "類型" : "Type").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
-                    Card {
-                        ForEach(types, id: \.0) { item in
-                            Button { type = item.0 } label: {
-                                HStack {
-                                    Text(Copy.zh ? item.1 : item.2).foregroundStyle(Ink.foreground)
-                                    Spacer()
-                                    if type == item.0 { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
-                                }
-                                .padding(.horizontal, 16).frame(minHeight: 48)
-                            }
-                            .buttonStyle(PressStyle())
-                        }
-                    }
-                    Text(Copy.money(PadMath.resolve(balance), currency))
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                        .padding(.horizontal, 20)
-                }
-            }
-            AmountKeypad(value: $balance, currency: currency, onCurrencyTap: { cycleCurrency() }, short: true)
-        }
-        .background(Ink.background)
-    }
-    private func cycleCurrency() {
-        let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP"]
-        guard let i = codes.firstIndex(of: currency) else { currency = "HKD"; return }
-        currency = codes[(i + 1) % codes.count]
-    }
+    var body: some View { AccountComposerSheet(account: nil) }
 }
 
 struct AccountEdit: View {
-    @EnvironmentObject private var book: Book
-    @Environment(\.dismiss) private var dismiss
     var account: Account
+    var body: some View { AccountComposerSheet(account: account) }
+}
+
+/// Web `assets.tsx` AccountEditor — composer shell, one name, keypad balance, group chips, localized type.
+struct AccountComposerSheet: View {
+    @EnvironmentObject private var book: Book
+    @ObservedObject private var settings = AppSettings.shared
+    @Environment(\.dismiss) private var dismiss
+
+    var account: Account?
+
     @State private var name = ""
-    @State private var nameZh = ""
     @State private var balance = "0"
     @State private var include = true
     @State private var hidden = false
@@ -1450,133 +1404,348 @@ struct AccountEdit: View {
     @State private var currency = "HKD"
     @State private var holdingSync = ""
     @State private var fx = ""
-    private let types = ["current", "savings", "credit", "debit", "cash", "investment", "mpf", "property", "mortgage", "loan", "fx"]
+    @State private var showPad = true
+    @State private var showMore = false
+    @State private var pickCurrency = false
+    @State private var pickType = false
+    @State private var deleteFailed = false
+
+    private var isNew: Bool { account == nil }
+    private var kid: Bool { settings.accessMode == .kid }
+    private var chipId: String { type == "fx" ? "fx" : group }
+    private var keypadCcy: String { type == "miles" || currency == "MILES" ? "HKD" : currency }
+
+    private var groupChips: [(id: String, label: String)] {
+        if kid {
+            return [
+                ("cash", Copy.zh ? "現金" : "Cash"),
+                ("credit", Copy.zh ? "信用卡" : "Credit"),
+                ("fx", Copy.zh ? "外幣" : "Foreign"),
+            ]
+        }
+        return [
+            ("cash", Copy.zh ? "現金" : "Cash"),
+            ("credit", Copy.zh ? "信用卡" : "Credit"),
+            ("assets", Copy.zh ? "投資" : "Investments"),
+            ("housing", Copy.zh ? "房屋" : "Housing"),
+            ("fx", Copy.zh ? "外幣" : "Foreign"),
+        ]
+    }
+
+    private var subtypeIds: [String] {
+        typesInGroup(group).filter { $0 != "fx" && $0 != "miles" }
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
-                Spacer()
-                Text(Copy.zh ? "帳戶" : "Account").font(.system(size: 17, weight: .semibold))
-                Spacer()
-                Button(Copy.zh ? "儲存" : "Save") { save() }.foregroundStyle(Ink.accent)
-            }
-            .padding(16).background(Ink.elevated)
-            ScrollView {
-                Card {
-                    field(Copy.zh ? "名稱" : "Name") { TextField("", text: $name).padding(.horizontal, 16).frame(minHeight: 48) }
-                    Hairline()
-                    field(Copy.zh ? "中文名" : "Name (zh)") { TextField("", text: $nameZh).padding(.horizontal, 16).frame(minHeight: 48) }
-                    Hairline()
-                    field(Copy.zh ? "結餘" : "Balance") {
-                        TextField("0", text: $balance).keyboardType(.decimalPad).padding(.horizontal, 16).frame(minHeight: 48)
-                    }
-                    Hairline()
-                    field(Copy.zh ? "貨幣" : "Currency") {
-                        Button { cycleCurrency() } label: {
-                            HStack {
-                                Text(currency).foregroundStyle(Ink.foreground)
-                                Spacer()
-                                Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Ink.accent)
-                            }.padding(.horizontal, 16).frame(minHeight: 48)
-                        }
-                    }
-                    if currency != "HKD" {
-                        Hairline()
-                        field(Copy.zh ? "每單位港元（選填）" : "HKD per unit (optional)") {
-                            TextField("0", text: $fx).keyboardType(.decimalPad).padding(.horizontal, 16).frame(minHeight: 48)
-                        }
-                    }
-                    Hairline()
-                    field(Copy.zh ? "類型" : "Type") {
-                        Picker("", selection: $type) {
-                            ForEach(types, id: \.self) { Text($0).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .padding(.horizontal, 12)
-                        .onChange(of: type) { _, _ in
-                            group = Copy.groupFor(type)
-                            if group == "cash" { include = true }
-                        }
-                    }
-                    Hairline()
-                    field(Copy.zh ? "分組" : "Group") {
-                        Picker("", selection: $group) {
-                            ForEach(Copy.groups.filter { $0 != "loyalty" }, id: \.self) { Text(Copy.groupTitle($0)).tag($0) }
-                        }
-                        .pickerStyle(.menu)
-                        .padding(.horizontal, 12)
-                    }
-                    Hairline()
-                    toggleRow(Copy.zh ? "計入淨資產" : "Include in net worth", $include)
-                    Hairline()
-                    toggleRow(Copy.zh ? "隱藏帳戶" : "Hidden", $hidden)
-                    if type == "investment" {
-                        Hairline()
-                        field(Copy.zh ? "持股同步鍵" : "Holding sync key") {
-                            TextField("", text: $holdingSync).padding(.horizontal, 16).frame(minHeight: 48)
-                        }
+        ComposerShellView(
+            header: ComposerHeaderBar(
+                title: isNew ? (Copy.zh ? "新帳戶" : "New account") : (Copy.zh ? "帳戶" : "Account"),
+                onCancel: { dismiss() },
+                onSave: { save() }
+            ),
+            keypad: AnyView(
+                Group {
+                    if showPad && type != "miles" {
+                        AmountKeypad(
+                            value: $balance,
+                            currency: keypadCcy,
+                            onCurrencyTap: { pickCurrency = true },
+                            short: false
+                        )
+                    } else {
+                        Color.clear.frame(height: 0)
                     }
                 }
-                .padding(16)
+            )
+        ) {
+            // Group chips (web AccountEditor)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(groupChips, id: \.id) { chip in
+                        Button { pickGroup(chip.id) } label: {
+                            Text(chip.label)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(chipId == chip.id ? Color.white : Ink.muted)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
+                                .background(chipId == chip.id ? Ink.accent : Ink.elevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+
+            ComposerTextLine(text: $name, placeholder: Copy.zh ? "名稱" : "Name")
+                .simultaneousGesture(TapGesture().onEnded { showPad = false })
+
+            if type != "fx" {
+                Button {
+                    showPad = false
+                    pickType = true
+                } label: {
+                    HStack {
+                        Text(Copy.zh ? "類型" : "Type")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Ink.muted)
+                        Spacer()
+                        Text(Copy.accountTypeTitle(type))
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(Ink.foreground)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Ink.faint)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                }
+                .buttonStyle(PressStyle())
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+            }
+
+            Button {
+                if type != "miles" { showPad = true }
+            } label: {
+                HStack {
+                    Text(Copy.zh ? "結餘" : "Balance")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Ink.muted)
+                    Spacer()
+                    Text(displayAmount(balance, keypadCcy))
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(showPad && type != "miles" ? Ink.accent : Ink.foreground)
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 56)
+            }
+            .buttonStyle(PressStyle())
+            .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+
+            Button {
+                showPad = false
+                showMore.toggle()
+            } label: {
+                Text(showMore ? (Copy.zh ? "收起" : "Hide more") : (Copy.zh ? "更多" : "More"))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Ink.accent)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+            }
+            .buttonStyle(PressStyle())
+
+            if showMore {
+                toggleRow(
+                    Copy.zh ? "計入淨資產" : "Include in net worth",
+                    isOn: (group == "cash" || Copy.groupFor(type) == "cash") ? true : (type == "miles" ? false : include),
+                    forced: group == "cash" || Copy.groupFor(type) == "cash" || type == "miles"
+                ) {
+                    if group != "cash" && Copy.groupFor(type) != "cash" && type != "miles" { include.toggle() }
+                }
+                toggleRow(Copy.zh ? "隱藏帳戶" : "Hidden", isOn: hidden) { hidden.toggle() }
+                if type == "investment" {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(Copy.zh ? "持股同步鍵" : "Holding sync key")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Ink.muted)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                        TextField("", text: $holdingSync)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                    }
+                    .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                }
+                if currency != "HKD" && type != "miles" {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(Copy.zh ? "每單位港元（選填）" : "HKD per unit (optional)")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Ink.muted)
+                            .padding(.horizontal, 16)
+                            .padding(.top, 10)
+                        TextField("0", text: $fx)
+                            .keyboardType(.decimalPad)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                    }
+                    .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                }
+            }
+
+            if !isNew {
                 Button(role: .destructive) {
-                    if book.deleteAccount(account.id) { dismiss() }
+                    guard let id = account?.id else { return }
+                    if book.deleteAccount(id) {
+                        dismiss()
+                    } else {
+                        deleteFailed = true
+                    }
                 } label: {
                     Text(Copy.zh ? "刪除帳戶" : "Delete account")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.expense)
                         .frame(maxWidth: .infinity)
                         .frame(height: 48)
                 }
-                .padding(.horizontal, 16)
+                .padding(.top, 16)
                 .padding(.bottom, 24)
             }
-            .background(Ink.background)
         }
-        .onAppear {
-            name = account.name
-            nameZh = account.nameZh
-            balance = String(format: "%g", account.balance)
-            include = account.includeInNetWorth
-            hidden = account.hidden
-            type = account.type
-            group = account.group.isEmpty ? Copy.groupFor(account.type) : account.group
-            currency = account.currency
-            holdingSync = account.holdingSync
-            fx = account.fxToHkd > 0 ? String(format: "%g", account.fxToHkd) : ""
+        .sheet(isPresented: $pickCurrency) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "貨幣" : "Currency",
+                selectedId: currency,
+                items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+                onCancel: { pickCurrency = false },
+                onSelect: { currency = $0; pickCurrency = false }
+            )
         }
+        .sheet(isPresented: $pickType) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "類型" : "Type",
+                selectedId: type,
+                items: subtypeIds.map { ComposerChoiceItem(id: $0, title: Copy.accountTypeTitle($0)) },
+                onCancel: { pickType = false },
+                onSelect: { id in
+                    type = id
+                    group = Copy.groupFor(id)
+                    if group == "cash" { include = true }
+                    if id == "miles" {
+                        currency = "MILES"
+                        include = false
+                        showPad = false
+                    } else if currency == "MILES" {
+                        currency = "HKD"
+                    }
+                    pickType = false
+                }
+            )
+        }
+        .alert(Copy.zh ? "無法刪除" : "Can't delete", isPresented: $deleteFailed) {
+            Button(Copy.zh ? "好" : "OK", role: .cancel) {}
+        } message: {
+            Text(Copy.zh ? "呢個帳戶仍有交易，請先移走或刪除相關交易。" : "This account still has transactions. Move or delete them first.")
+        }
+        .onAppear(perform: seed)
     }
-    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 16).padding(.top, 10)
-            content()
-        }
-    }
-    private func toggleRow(_ title: String, _ value: Binding<Bool>) -> some View {
-        Button { value.wrappedValue.toggle() } label: {
+
+    private func toggleRow(_ title: String, isOn: Bool, forced: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             HStack {
                 Text(title).foregroundStyle(Ink.foreground)
                 Spacer()
-                Image(systemName: value.wrappedValue ? "checkmark.circle.fill" : "circle").foregroundStyle(Ink.accent)
-            }.padding(16)
+                Image(systemName: isOn ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(forced ? Ink.faint : Ink.accent)
+            }
+            .padding(16)
+        }
+        .buttonStyle(PressStyle())
+        .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+    }
+
+    private func typesInGroup(_ g: String) -> [String] {
+        switch g {
+        case "credit": return ["credit", "loan", "debit"]
+        case "assets": return ["investment", "mpf", "other_asset"]
+        case "housing": return ["property", "mortgage"]
+        case "loyalty": return ["miles"]
+        default: return ["current", "savings", "cash", "ewallet", "debit"]
         }
     }
-    private func cycleCurrency() {
-        let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP"]
-        guard let i = codes.firstIndex(of: currency) else { currency = "HKD"; return }
-        currency = codes[(i + 1) % codes.count]
+
+    private func pickGroup(_ next: String) {
+        showPad = type != "miles"
+        if next == "fx" {
+            group = "cash"
+            type = "fx"
+            if currency == "MILES" { currency = "USD" }
+            include = true
+            return
+        }
+        group = next
+        let keep = type != "fx" && typesInGroup(next).contains(type)
+        let nextType = keep ? type : (typesInGroup(next).first { $0 != "fx" } ?? typesInGroup(next).first ?? "current")
+        type = nextType
+        if nextType == "miles" {
+            currency = "MILES"
+            include = false
+            showPad = false
+        } else {
+            if currency == "MILES" { currency = "HKD" }
+            if next == "cash" { include = true }
+        }
     }
+
+    private func seed() {
+        guard let account else {
+            name = ""
+            balance = "0"
+            include = true
+            hidden = false
+            type = "current"
+            group = "cash"
+            currency = "HKD"
+            holdingSync = ""
+            fx = ""
+            showPad = true
+            showMore = false
+            return
+        }
+        name = Copy.name(account.name, account.nameZh)
+        balance = String(format: "%g", account.balance)
+        include = account.includeInNetWorth
+        hidden = account.hidden
+        type = account.type
+        group = account.group.isEmpty ? Copy.groupFor(account.type) : account.group
+        currency = account.currency
+        holdingSync = account.holdingSync
+        fx = account.fxToHkd > 0 ? String(format: "%g", account.fxToHkd) : ""
+        showPad = false
+        showMore = true
+    }
+
     private func save() {
-        book.updateAccount(
-            account.id,
-            name: name.isEmpty ? account.name : name,
-            nameZh: nameZh.isEmpty ? name : nameZh,
-            balance: PadMath.resolve(balance),
-            include: include,
-            type: type,
-            group: group,
-            currency: currency,
-            hidden: hidden,
-            holdingSync: holdingSync,
-            fxToHkd: PadMath.resolve(fx)
-        )
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let n = trimmed.isEmpty ? (Copy.zh ? "帳戶" : "Account") : trimmed
+        let bal = PadMath.resolve(balance)
+        let forcedInclude = type == "miles" ? false : (Copy.groupFor(type) == "cash" ? true : include)
+        let finalGroup = Copy.groupFor(type)
+        let finalCcy = type == "miles" ? "MILES" : (currency == "MILES" ? "HKD" : currency)
+        if let account {
+            book.updateAccount(
+                account.id,
+                name: n,
+                nameZh: n,
+                balance: bal,
+                include: forcedInclude,
+                type: type,
+                group: finalGroup,
+                currency: finalCcy,
+                hidden: hidden,
+                holdingSync: type == "investment" ? holdingSync : "",
+                fxToHkd: PadMath.resolve(fx)
+            )
+        } else {
+            book.addAccount(name: n, type: type, currency: finalCcy, balance: bal)
+            if let created = book.accounts.last(where: { $0.name == n && $0.type == type }) {
+                book.updateAccount(
+                    created.id,
+                    name: n,
+                    nameZh: n,
+                    balance: bal,
+                    include: forcedInclude,
+                    type: type,
+                    group: finalGroup,
+                    currency: finalCcy,
+                    hidden: hidden,
+                    holdingSync: type == "investment" ? holdingSync : "",
+                    fxToHkd: PadMath.resolve(fx)
+                )
+            }
+        }
         dismiss()
     }
 }
@@ -1769,9 +1938,11 @@ struct BudgetPage: View {
                 }
                 travelBudgetStrip
                 foldHead(
-                    Copy.zh ? "定期" : "Regulars",
+                    Copy.zh ? "固定收支" : "Regulars",
                     collapsed: regularsCollapsed,
                     toggle: { regularsCollapsed.toggle() },
+                    total: regularsLump.text,
+                    totalColor: regularsLump.color,
                     more: { showRegularsBoard = true },
                     add: { newRecord = RowPick(id: "recurring") }
                 )
@@ -1874,6 +2045,20 @@ struct BudgetPage: View {
         return book.trips.contains { $0.status != "cancelled" && !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end }
     }
 
+    /// Web `regularsNetInMonth` next to 固定收支 when there are rows.
+    private var regularsLump: (text: String?, color: Color) {
+        let rows = book.rawRows("recurring")
+        guard !rows.isEmpty else { return (nil, Ink.muted) }
+        let net = RegularsCalc.netInMonth(
+            rows: rows,
+            rates: book.rates,
+            month: month,
+            toHKD: { amount, ccy in book.toHKD(amount, ccy) }
+        )
+        let lump = signedLump(net)
+        return (lump.text, lump.color)
+    }
+
     private var travelAdhocOpen: Bool {
         travelAdhocCollapsed.map { !$0 } ?? duringTripNow
     }
@@ -1890,8 +2075,16 @@ struct BudgetPage: View {
         }
         let travelRows = monthRows.filter { book.isTravelAdhoc($0) }
         let otherRows = monthRows.filter { !book.isTravelAdhoc($0) }
+        let allLump = signedLump(adhocSum(monthRows), forceExpense: true)
+        let otherLump = signedLump(adhocSum(otherRows), forceExpense: true)
+        let travelLump = signedLump(adhocSum(travelRows), forceExpense: true)
         return VStack(alignment: .leading, spacing: 0) {
-            sectionHead(Copy.zh ? "本月一次性" : "One-off this month", more: { showAdhocBoard = true }) {
+            sectionHead(
+                Copy.zh ? "本月一次性" : "One-off this month",
+                total: monthRows.isEmpty ? nil : allLump.text,
+                totalColor: allLump.color,
+                more: { showAdhocBoard = true }
+            ) {
                 newRecord = RowPick(id: "adhocBudgets")
             }
             if otherRows.isEmpty && travelRows.isEmpty {
@@ -1899,9 +2092,16 @@ struct BudgetPage: View {
                     .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
             } else {
                 if !otherRows.isEmpty {
-                    Text(Copy.zh ? "其他" : "Other")
-                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
-                        .padding(.horizontal, 20).padding(.top, 4)
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        Text(Copy.zh ? "其他" : "Other")
+                            .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
+                        Text(otherLump.text)
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(otherLump.color)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 20).padding(.top, 4)
                     adhocCard(otherRows, travel: false)
                 }
                 if !travelRows.isEmpty {
@@ -1916,8 +2116,9 @@ struct BudgetPage: View {
                             Text(Copy.zh ? "旅遊" : "Travel")
                                 .font(.system(size: 12, weight: .semibold))
                             Spacer()
-                            Text(Copy.money(adhocSum(travelRows), "HKD"))
-                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                            Text(travelLump.text)
+                                .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                                .foregroundStyle(travelLump.color)
                         }
                         .foregroundStyle(Ink.muted)
                         .padding(.horizontal, 20)
@@ -1934,8 +2135,9 @@ struct BudgetPage: View {
     }
 
     private func adhocSum(_ rows: [[String: Any]]) -> Double {
+        // Web `adhocTotal`: sum of abs HKD of all one-offs in the month.
         rows.reduce(0.0) { sum, row in
-            sum + book.toHKD(RawDict.number(row["amount"]), RawDict.text(row["currency"], "HKD"))
+            sum + abs(book.toHKD(RawDict.number(row["amount"]), RawDict.text(row["currency"], "HKD")))
         }
     }
 
@@ -2026,7 +2228,7 @@ struct BudgetPage: View {
         book.deleteAdhocBudget(id)
     }
 
-    private func foldHead(_ title: String, collapsed: Bool, toggle: @escaping () -> Void, more: (() -> Void)?, add: @escaping () -> Void) -> some View {
+    private func foldHead(_ title: String, collapsed: Bool, toggle: @escaping () -> Void, total: String? = nil, totalColor: Color = Ink.muted, more: (() -> Void)?, add: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Button(action: toggle) {
                 HStack(spacing: 6) {
@@ -2034,6 +2236,12 @@ struct BudgetPage: View {
                         .rotationEffect(.degrees(collapsed ? -90 : 0))
                         .font(.system(size: 13, weight: .semibold))
                     Text(title).font(.system(size: 15, weight: .bold))
+                    if let total, !total.isEmpty {
+                        Text(total)
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(totalColor)
+                    }
                 }
                 .foregroundStyle(Ink.foreground)
             }
@@ -2276,10 +2484,18 @@ struct BudgetPage: View {
         .background(hot ? Ink.accentSoft : Color(red: 0.949, green: 0.949, blue: 0.969))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
-    private func sectionHead(_ title: String, more: (() -> Void)? = nil, add: @escaping () -> Void) -> some View {
-        HStack {
-            Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
-            Spacer()
+    private func sectionHead(_ title: String, total: String? = nil, totalColor: Color = Ink.expense, more: (() -> Void)? = nil, add: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
+                if let total, !total.isEmpty {
+                    Text(total)
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(totalColor)
+                }
+            }
+            Spacer(minLength: 8)
             if let more {
                 Button(action: more) {
                     Text(Copy.zh ? "全部" : "All")
@@ -2291,6 +2507,17 @@ struct BudgetPage: View {
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
+    }
+
+    /// Web `money(n, { sign: true })` style for Budget lumps.
+    private func signedLump(_ value: Double, forceExpense: Bool = false) -> (text: String, color: Color) {
+        if forceExpense {
+            let absV = abs(value)
+            return ("−" + Copy.money(absV, "HKD"), Ink.expense)
+        }
+        if value > 0 { return ("+" + Copy.money(value, "HKD"), Ink.income) }
+        if value < 0 { return ("−" + Copy.money(abs(value), "HKD"), Ink.expense) }
+        return (Copy.money(0, "HKD"), Ink.muted)
     }
     private func recordPreview(_ key: String, onEdit: @escaping (String) -> Void) -> some View {
         let month = TodayPage.monthKey(Date())
