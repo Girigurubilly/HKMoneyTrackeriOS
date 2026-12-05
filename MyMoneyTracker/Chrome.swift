@@ -589,30 +589,7 @@ struct CategoryGrid: View {
         return "circle.grid.2x2.fill"
     }
     static func symbol(_ name: String) -> String {
-        switch name {
-        case "utensils", "utensils-crossed": return "fork.knife"
-        case "train", "bus": return "tram.fill"
-        case "car": return "car.fill"
-        case "plane": return "airplane"
-        case "home", "house": return "house.fill"
-        case "wallet": return "wallet.pass.fill"
-        case "briefcase": return "briefcase.fill"
-        case "gift": return "gift.fill"
-        case "heart", "health": return "heart.fill"
-        case "shield": return "shield.fill"
-        case "graduation", "graduationcap": return "graduationcap.fill"
-        case "piggy", "landmark": return "building.columns.fill"
-        case "user": return "person.fill"
-        case "shopping", "bag": return "bag.fill"
-        case "film": return "film.fill"
-        case "coffee": return "cup.and.saucer.fill"
-        case "coins", "banknote": return "banknote.fill"
-        case "building": return "building.2.fill"
-        case "shirt": return "tshirt.fill"
-        case "phone": return "phone.fill"
-        case "bolt": return "bolt.fill"
-        default: return "circle.grid.2x2.fill"
-        }
+        CategoryIcons.symbol(name)
     }
 }
 

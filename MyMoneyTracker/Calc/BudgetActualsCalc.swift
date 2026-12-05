@@ -187,4 +187,12 @@ enum BudgetActualsCalc {
         let c = RegularsCalc.string(row["currency"], "HKD")
         return c.isEmpty ? "HKD" : c
     }
+    /// Port of web `forecastTone`: under 96% green, ≤100% watch, over expense.
+    static func forecastTone(ratio: Double) -> String {
+        guard ratio.isFinite else { return "income" }
+        if ratio < 0.96 { return "income" }
+        if ratio <= 1 { return "watch" }
+        return "expense"
+    }
+
 }

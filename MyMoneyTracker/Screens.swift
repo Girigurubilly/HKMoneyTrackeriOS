@@ -1413,7 +1413,13 @@ struct BudgetPage: View {
                             .monospacedDigit()
                         }
                         .buttonStyle(PressStyle())
-                        Track(value: spent / cap, tint: spent > cap ? Ink.expense : Ink.income)
+                        Track(value: min(1.2, expected / max(cap, 0.01)), tint: {
+                            switch BudgetActualsCalc.forecastTone(ratio: expected / max(cap, 0.01)) {
+                            case "expense": return Ink.expense
+                            case "watch": return Ink.watch
+                            default: return Ink.income
+                            }
+                        }())
                     } else {
                         Button {
                             capText = "0"
@@ -1432,7 +1438,19 @@ struct BudgetPage: View {
                     }
                     HStack(spacing: 8) {
                         tile(cap > 0 ? (Copy.zh ? "每日尚可花" : "Per day") : (Copy.zh ? "每日平均" : "Daily average"), Copy.money(cap > 0 ? max(0, actuals.dailyAllowed) : actuals.avgDaily, "HKD"), hot: cap > 0)
-                        tile(Copy.zh ? "預計本月" : "Expected", Copy.money(expected, "HKD"), hot: false)
+                        tile(Copy.zh ? "預計本月" : "Expected", Copy.money(expected, "HKD"), hot: false, tone: BudgetActualsCalc.forecastTone(ratio: cap > 0 ? expected / cap : 0))
+                    }
+                    HStack(spacing: 8) {
+                        Text(Copy.zh ? "目標模式" : "Target mode")
+                            .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                        Text(book.budgetTargetMode == "regular"
+                             ? (Copy.zh ? "以固定為主" : "Regulars-first")
+                             : (Copy.zh ? "全部開支" : "All spending"))
+                            .font(.system(size: 11, weight: .semibold))
+                            .padding(.horizontal, 8).padding(.vertical, 4)
+                            .background(Ink.elevated)
+                            .clipShape(Capsule())
+                        Spacer()
                     }
                     Button { showBreakdown.toggle() } label: {
                         HStack(spacing: 4) {
@@ -1449,7 +1467,8 @@ struct BudgetPage: View {
                         Text((Copy.zh ? "已入帳 " : "Posted ") + Copy.money(spent, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                         Text((Copy.zh ? "已預留固定 " : "Reserved regulars ") + Copy.money(actuals.reserved, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                         Text((Copy.zh ? "已預留一次性 " : "Reserved one-offs ") + Copy.money(actuals.reservedAdhoc, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        Text((Copy.zh ? "預計仲會使 " : "Still expected ") + Copy.money(actuals.remainingDisc, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "預計仲會使（預留） " : "Still held ") + Copy.money(actuals.hold, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "按節奏預計剩餘日 " : "Projected at pace ") + Copy.money(actuals.projected, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                         Text((Copy.zh ? "預計全月 " : "Expected ") + Copy.money(expected, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                         Text((Copy.zh ? "平均每日（非固定）" : "Avg daily (non-regular)") + " " + Copy.money(actuals.avgDaily, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
@@ -1734,10 +1753,18 @@ struct BudgetPage: View {
         }
         return max(book.spent(in: month), regular + once)
     }
-    private func tile(_ title: String, _ value: String, hot: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+    private func tile(_ title: String, _ value: String, hot: Bool, tone: String = "") -> some View {
+        let valueColor: Color = {
+            switch tone {
+            case "expense": return Ink.expense
+            case "watch": return Ink.watch
+            case "income": return Ink.income
+            default: return Ink.foreground
+            }
+        }()
+        return VStack(alignment: .leading, spacing: 2) {
             Text(title).font(.system(size: 11, weight: .bold)).textCase(.uppercase).foregroundStyle(hot ? Ink.accent : Ink.muted)
-            Text(value).font(.system(size: 16, weight: .heavy)).monospacedDigit().foregroundStyle(Ink.foreground)
+            Text(value).font(.system(size: 16, weight: .heavy)).monospacedDigit().foregroundStyle(valueColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)

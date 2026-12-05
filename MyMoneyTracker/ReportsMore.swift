@@ -13,7 +13,7 @@ struct ReportsPage: View {
                         ("spend", Copy.zh ? "支出" : "Spending", "receipt"),
                         ("flow", Copy.zh ? "現金流" : "Cash flow", "arrow.left.arrow.right"),
                         ("trends", Copy.zh ? "走勢" : "Trends", "chart.line.uptrend.xyaxis"),
-                        ("compare", Copy.zh ? "今年對去年" : "This year vs last", "rectangle.split.2x1"),
+                        ("compare", Copy.zh ? "今年對比" : "Year compare", "rectangle.split.2x1"),
                     ])
                     section(Copy.zh ? "資產" : "Worth", [
                         ("balance", Copy.zh ? "資產負債" : "Balance", "scalemass"),
@@ -21,7 +21,7 @@ struct ReportsPage: View {
                         ("prices", Copy.zh ? "價格" : "Prices", "dollarsign.circle"),
                     ])
                     section(Copy.zh ? "長線" : "Long term", [
-                        ("yearly", Copy.zh ? "年度" : "Yearly", "calendar"),
+                        ("yearly", Copy.zh ? "年度推算" : "Yearly projection", "calendar"),
                         ("living", Copy.zh ? "生活" : "Living", "house"),
                         ("travel", Copy.zh ? "旅程" : "Travel", "airplane"),
                         ("retire", Copy.zh ? "退休" : "Retirement", "sunset"),
@@ -120,7 +120,7 @@ struct ReportDetail: View {
         case "balance": return Copy.zh ? "資產負債" : "Balance"
         case "deposits": return Copy.zh ? "定期存款" : "Deposits"
         case "prices": return Copy.zh ? "價格" : "Prices"
-        case "yearly": return Copy.zh ? "年度" : "Yearly"
+        case "yearly": return Copy.zh ? "年度推算" : "Yearly projection"
         case "living": return Copy.zh ? "生活" : "Living"
         case "travel": return Copy.zh ? "旅程" : "Travel"
         default: return Copy.zh ? "退休" : "Retirement"
@@ -498,20 +498,55 @@ struct ReportDetail: View {
             }
         }()
         return VStack(alignment: .leading, spacing: 12) {
-            periodChips($flowPreset)
-            if flowPreset == "custom" {
-                HStack {
-                    TextField("yyyy-MM-dd", text: $flowFrom).textInputAutocapitalization(.never).font(.system(size: 13))
-                    Text("–").foregroundStyle(Ink.muted)
-                    TextField("yyyy-MM-dd", text: $flowTo).textInputAutocapitalization(.never).font(.system(size: 13))
+            Card {
+                HStack(spacing: 0) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.zh ? "開始" : "Start").font(.system(size: 11)).foregroundStyle(Ink.muted)
+                        if flowPreset == "custom" {
+                            TextField("yyyy-MM-dd", text: $flowFrom)
+                                .textInputAutocapitalization(.never)
+                                .font(.system(size: 14, weight: .medium))
+                        } else {
+                            Text(shortDate(range.0)).font(.system(size: 14, weight: .medium))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    Rectangle().fill(Ink.line).frame(width: 1).padding(.vertical, 8)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.zh ? "結束" : "End").font(.system(size: 11)).foregroundStyle(Ink.muted)
+                        if flowPreset == "custom" {
+                            TextField("yyyy-MM-dd", text: $flowTo)
+                                .textInputAutocapitalization(.never)
+                                .font(.system(size: 14, weight: .medium))
+                        } else {
+                            Text(shortDate(range.1.isEmpty ? TodayPage.dayKey(Date()) : range.1)).font(.system(size: 14, weight: .medium))
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
                 }
-                .padding(.horizontal, 16)
             }
+            periodChips($flowPreset)
             statLine(Copy.zh ? "總開支" : "Total spend", Copy.money(totals.expense, "HKD"), Ink.foreground)
             statLine(totals.net < 0 ? (Copy.zh ? "淨逆差" : "Net deficit") : (Copy.zh ? "淨盈餘" : "Net surplus"), (totals.net >= 0 ? "+" : "−") + Copy.money(abs(totals.net), "HKD"), totals.net >= 0 ? Ink.income : Ink.expense)
-            statLine(Copy.zh ? "儲蓄率" : "Savings rate", totals.savingsRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—", (totals.savingsRate ?? 0) >= 0 ? Ink.income : Ink.expense)
+            VStack(alignment: .leading, spacing: 4) {
+                statLine(Copy.zh ? "儲蓄率" : "Savings rate", totals.savingsRate.map { String(format: "%.0f%%", $0 * 100) } ?? "—", (totals.savingsRate ?? 0) >= 0 ? Ink.income : Ink.expense)
+                if totals.savingsRate == nil && totals.expense > 0.005 {
+                    Text(Copy.zh ? "呢段時間未有收入，儲蓄率唔顯示。" : "No income in this period, so savings rate is blank.")
+                        .font(.system(size: 11)).foregroundStyle(Ink.faint).padding(.horizontal, 20)
+                }
+            }
             Card {
-                FlowRibbon(income: totals.income, spent: totals.expense).frame(height: 180).padding(16)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(Copy.zh ? "收入" : "Income").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.income)
+                        Spacer()
+                        Text(Copy.zh ? "開支／儲蓄" : "Spend / save").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
+                    }
+                    .padding(.horizontal, 16).padding(.top, 12)
+                    FlowRibbon(income: totals.income, spent: totals.expense).frame(height: 180).padding(.horizontal, 16).padding(.bottom, 12)
+                }
             }
             fold(Copy.zh ? "收入來源" : "Income sources", Copy.money(totals.income, "HKD"), open: $openIncome, rows: totals.incomeRows.map { ($0.name, $0.amount) })
             VStack(spacing: 0) {
@@ -651,6 +686,14 @@ struct ReportDetail: View {
         .background(Ink.elevated)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .padding(.horizontal, 16)
+    }
+    private func shortDate(_ iso: String) -> String {
+        guard iso.count >= 10 else { return iso.isEmpty ? "—" : iso }
+        let y = String(iso.prefix(4))
+        let m = String(iso.dropFirst(5).prefix(2))
+        let d = String(iso.dropFirst(8).prefix(2))
+        if Copy.zh { return "\(Int(y) ?? 0)年\(Int(m) ?? 0)月\(Int(d) ?? 0)日" }
+        return "\(y)-\(m)-\(d)"
     }
     private func bounds(_ preset: String) -> (String, String) {
         ReportSeriesCalc.bounds(preset: preset, today: TodayPage.dayKey(Date()), customFrom: flowFrom, customTo: flowTo)
@@ -1475,6 +1518,10 @@ struct MoreDetail: View {
                     WishlistBoard()
                 } else if key == "holdings" {
                     HoldingsPageView()
+                } else if key == "retireAccounts" {
+                    RetirementAccountsView()
+                } else if key == "deposits" {
+                    DepositsReportView()
                 } else if key == "appearance" {
                     AppearanceSettingsView()
                 } else if key == "security" {
@@ -1668,7 +1715,6 @@ struct CategoryForm: View {
     @State private var pickedKind = "expense"
     @State private var pickedParent = ""
     @State private var icon = "wallet"
-    private let icons = ["utensils", "train", "plane", "home", "wallet", "shield", "graduation", "piggy", "user", "film", "heart", "briefcase", "gift", "shopping", "car", "coffee"]
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -1705,20 +1751,21 @@ struct CategoryForm: View {
                         .background(Ink.elevated)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    Text(Copy.zh ? "圖示" : "Icon").font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 4)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 12) {
-                        ForEach(icons, id: \.self) { name in
-                            Button { icon = name } label: {
-                                Image(systemName: CategoryGrid.symbol(name))
-                                    .font(.system(size: 20))
-                                    .frame(width: 52, height: 52)
-                                    .background(icon == name ? Ink.accentSoft : Ink.elevated)
-                                    .clipShape(Circle())
-                                    .foregroundStyle(icon == name ? Ink.accent : Ink.foreground)
-                            }
-                            .buttonStyle(PressStyle())
+                    HStack(spacing: 10) {
+                        Image(systemName: CategoryIcons.symbol(icon))
+                            .font(.system(size: 22))
+                            .foregroundStyle(Ink.accent)
+                            .frame(width: 44, height: 44)
+                            .background(Ink.accentSoft)
+                            .clipShape(Circle())
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(Copy.zh ? "圖示" : "Icon").font(.system(size: 13, weight: .semibold))
+                            Text(icon).font(.system(size: 12)).foregroundStyle(Ink.muted)
                         }
+                        Spacer()
                     }
+                    .padding(.horizontal, 4)
+                    CategoryIconPicker(selection: $icon)
                 }
                 .padding(16)
             }
@@ -1743,3 +1790,4 @@ struct CategoryForm: View {
         }
     }
 }
+
