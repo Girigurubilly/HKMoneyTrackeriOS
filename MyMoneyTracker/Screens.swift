@@ -951,6 +951,38 @@ struct TxDetail: View {
                     .frame(height: 48)
                     .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
                     .onAppear { if extra.isEmpty { extra = "note" } }
+                if extra == "note" {
+                    let suggestions = kind == "expense" ? book.recentNoteLabels(categoryId: categoryId) : []
+                    if !suggestions.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(ComposerCopy.recentNotes)
+                                .font(.system(size: 11))
+                                .foregroundStyle(Ink.muted)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(suggestions, id: \.self) { label in
+                                        Button {
+                                            note = label
+                                        } label: {
+                                            Text(label)
+                                                .font(.system(size: 12, weight: .medium))
+                                                .lineLimit(1)
+                                                .padding(.horizontal, 12)
+                                                .frame(height: 32)
+                                                .background(note == label ? Ink.accent : Ink.elevated)
+                                                .foregroundStyle(note == label ? Color.white : Ink.foreground)
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(PressStyle())
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                        .padding(.bottom, 4)
+                    }
+                }
             }
             Button {
                 book.deleteTransaction(tx.id)
@@ -1583,6 +1615,8 @@ struct BudgetPage: View {
         let days = actuals.daysRemaining
         let expected = actuals.expected
         NavigationStack {
+        GeometryReader { geo in
+        let topInset = geo.safeAreaInsets.top
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1614,7 +1648,7 @@ struct BudgetPage: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 18)
-                .padding(.top, 12)
+                .padding(.top, topInset + 12)
                 .padding(.bottom, 20)
                 .background(
                     LinearGradient(colors: [Ink.accent, Ink.accent.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -1823,6 +1857,11 @@ struct BudgetPage: View {
                 .background(Color.black.opacity(0.32).ignoresSafeArea())
             }
         }
+        .ignoresSafeArea(edges: .top)
+        .background(Ink.background)
+        } // GeometryReader
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .toolbar(.hidden, for: .navigationBar)
         } // NavigationStack
     }
     private func wishlistCurrency(_ row: [String: Any]) -> String {

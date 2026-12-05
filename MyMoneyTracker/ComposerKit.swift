@@ -12,6 +12,7 @@ enum ComposerCopy {
     static var pickCategory: String { Copy.zh ? "選擇分類" : "Choose a category" }
     static var addRoot: String { Copy.zh ? "新增主分類" : "Add main category" }
     static var notePayee: String { Copy.zh ? "備註 / 收款人" : "Note / payee" }
+    static var recentNotes: String { Copy.zh ? "最近備註" : "Recent notes" }
     static var trip: String { Copy.zh ? "旅程" : "Trip" }
     static var housing: String { Copy.zh ? "房屋相關" : "Housing" }
     static var adhocLarge: String { Copy.zh ? "臨時大額" : "One-off" }

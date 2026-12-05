@@ -3,14 +3,24 @@ import SwiftUI
 struct PageTitle: View {
     var title: String
     var trailing: AnyView? = nil
+    @Environment(\.layoutMetrics) private var layout
+
+    /// Extra inset when Duo’s vertical toolbar / landscape leaves titles flush to the edge.
+    private var edgePad: CGFloat {
+        layout.prefersVerticalSystemChrome || layout.landscapeLike ? 24 : 16
+    }
+    private var topPad: CGFloat {
+        layout.prefersVerticalSystemChrome || layout.landscapeLike ? 16 : 8
+    }
+
     var body: some View {
-        HStack(alignment: .lastTextBaseline) {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
             Text(title).font(.system(size: 34, weight: .bold)).foregroundStyle(Ink.foreground).lineLimit(1)
             Spacer(minLength: 8)
             trailing
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
+        .padding(.horizontal, edgePad)
+        .padding(.top, topPad)
         .padding(.bottom, 4)
     }
 }
@@ -325,27 +335,6 @@ struct AddSheet: View {
                 ComposerCategoryAmountRow(categoryId: categoryId, amount: $amount, currency: currency, active: amountField == "amount", onCategory: { pickCat = true }, onAmount: { amountField = "amount" })
             }
             ComposerDatePaidRow(day: $day, time: $time, paid: $paid, showTime: true)
-            if !book.recentPayees().isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(book.recentPayees(), id: \.self) { payee in
-                            Button {
-                                note = payee
-                                if extra.isEmpty { extra = "note" }
-                            } label: {
-                                Text(payee)
-                                    .font(.system(size: 12, weight: .medium))
-                                    .padding(.horizontal, 10).frame(height: 28)
-                                    .background(note == payee ? Ink.accent.opacity(0.15) : Ink.elevated)
-                                    .foregroundStyle(Ink.foreground)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(PressStyle())
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                }
-            }
             if doSplit {
                 HStack {
                     Text(Copy.zh ? "本金" : "Principal").foregroundStyle(Ink.muted)
@@ -387,6 +376,37 @@ struct AddSheet: View {
                     .padding(.horizontal, 16)
                     .frame(height: 48)
                     .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                // Web ExtraIconBar: suggestions only when note panel is open, under the field.
+                let suggestions = kind == "expense" ? book.recentNoteLabels(categoryId: categoryId) : []
+                if !suggestions.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(ComposerCopy.recentNotes)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Ink.muted)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(suggestions, id: \.self) { label in
+                                    Button {
+                                        note = label
+                                    } label: {
+                                        Text(label)
+                                            .font(.system(size: 12, weight: .medium))
+                                            .lineLimit(1)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 32)
+                                            .background(note == label ? Ink.accent : Ink.elevated)
+                                            .foregroundStyle(note == label ? Color.white : Ink.foreground)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+                    .padding(.bottom, 4)
+                }
             }
         }
     }

@@ -199,18 +199,36 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func recentPayees(limit: Int = 8) -> [String] {
-        var seen = Set<String>()
+    /// Web `recentNoteLabels` — three newest distinct remarks already used on this exact category.
+    func recentNoteLabels(categoryId: String, limit: Int = 3) -> [String] {
+        guard !categoryId.isEmpty else { return [] }
+        let placeholders: Set<String> = [
+            "expense", "income", "transfer", "asia miles", "principal", "interest",
+            "費用", "收入", "轉帳", "亞洲萬里通", "本金", "利息",
+        ]
+        let rows = transactions
+            .filter { $0.type == "expense" && $0.categoryId == categoryId }
+            .sorted { a, b in
+                if a.date != b.date { return a.date > b.date }
+                let ca = str(txnRaw[a.id]?["createdAt"])
+                let cb = str(txnRaw[b.id]?["createdAt"])
+                if ca != cb { return ca > cb }
+                return a.id > b.id
+            }
         var out: [String] = []
-        for tx in transactions where !tx.planned {
-            let name = Copy.name(tx.payee, tx.payeeZh).trimmingCharacters(in: .whitespacesAndNewlines)
-            if name.isEmpty || seen.contains(name) { continue }
-            seen.insert(name)
-            out.append(name)
+        var seen = Set<String>()
+        for tx in rows {
+            let label = (tx.payee.isEmpty ? tx.payeeZh : tx.payee)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let key = label.lowercased()
+            if label.isEmpty || placeholders.contains(key) || seen.contains(key) { continue }
+            seen.insert(key)
+            out.append(label)
             if out.count >= limit { break }
         }
         return out
     }
+
 
     func applyAddLink(_ url: URL) {
         var draft = AddLinkParse.parse(url: url)
