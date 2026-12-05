@@ -120,13 +120,17 @@ struct RecordBrowser: View {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     if index > 0 { Hairline() }
                     Button { editing = RowPick(id: row.id) } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).foregroundStyle(Ink.foreground)
-                            if !row.detail.isEmpty { Text(row.detail).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                        HStack(spacing: 12) {
+                            Image(systemName: icon).font(.system(size: 16)).foregroundStyle(Ink.accent).frame(width: 22)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title).foregroundStyle(Ink.foreground).lineLimit(1)
+                                if !row.detail.isEmpty { Text(row.detail).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(2) }
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 16)
-                        .frame(minHeight: 52)
+                        .frame(minHeight: 56)
                     }
                     .buttonStyle(PressStyle())
                 }
@@ -134,6 +138,19 @@ struct RecordBrowser: View {
         }
         .sheet(isPresented: $creating) { RecordEdit(storeKey: storeKey, rowId: nil) }
         .sheet(item: $editing) { pick in RecordEdit(storeKey: storeKey, rowId: pick.id) }
+    }
+    private var icon: String {
+        switch storeKey {
+        case "recurring": return "wallet.pass"
+        case "adhocBudgets": return "calendar"
+        case "wishlist": return "bag"
+        case "holdings": return "chart.line.uptrend.xyaxis"
+        case "retirementAccounts": return "building.columns"
+        case "deposits": return "banknote"
+        case "trips": return "airplane"
+        case "mortgage": return "house"
+        default: return "doc.text"
+        }
     }
 }
 
