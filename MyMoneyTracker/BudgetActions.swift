@@ -271,12 +271,7 @@ struct WishlistConvertSheet: View {
                 }
             }
             .buttonStyle(PressStyle())
-            ComposerLabeledRow(label: Copy.zh ? "日期" : "Date") {
-                TextField("yyyy-MM-dd", text: $day)
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Ink.accent)
-            }
+            ComposerDateField(day: $day, label: Copy.zh ? "日期" : "Date", minDay: TodayPage.dayKey(Date()))
             Text(Copy.zh
                  ? "可以揀本月或之後嘅月份。到時會喺預算頁嘅「本月一次性」出現。"
                  : "This month or a later month. It shows under Budget → One-offs for that month.")
@@ -317,12 +312,7 @@ struct WishlistConvertSheet: View {
                 }
             }
             .buttonStyle(PressStyle())
-            ComposerLabeledRow(label: Copy.zh ? "日期" : "Date") {
-                TextField("yyyy-MM-dd", text: $day)
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Ink.accent)
-            }
+            ComposerDateField(day: $day, label: Copy.zh ? "日期" : "Date")
         }
     }
 

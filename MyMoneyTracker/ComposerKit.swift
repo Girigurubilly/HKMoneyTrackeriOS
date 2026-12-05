@@ -113,15 +113,42 @@ struct ComposerShellView<Header: View, Body: View>: View {
     @ViewBuilder var content: () -> Body
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-            ScrollView {
-                VStack(spacing: 0) { content() }
+        GeometryReader { geo in
+            // Web `sideKeys`: when the sheet is wide/landscape, put the keypad beside
+            // the form so Duo / roomy layouts do not show a tall empty cream band.
+            let sideKeys = geo.size.width >= 560 || geo.size.height + 40 < geo.size.width
+            Group {
+                if sideKeys {
+                    HStack(alignment: .top, spacing: 0) {
+                        VStack(spacing: 0) {
+                            header
+                            ScrollView {
+                                VStack(spacing: 0) { content() }
+                                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        keypad
+                            .frame(width: min(300, max(220, geo.size.width * 0.38)))
+                            .frame(maxHeight: .infinity, alignment: .bottom)
+                            .overlay(alignment: .leading) { Ink.line.frame(width: 1) }
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        header
+                        ScrollView {
+                            VStack(spacing: 0) { content() }
+                                .frame(maxWidth: .infinity, alignment: .topLeading)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        keypad
+                            .overlay(alignment: .top) { Ink.line.frame(height: 1) }
+                    }
+                }
             }
-            keypad
-                .overlay(alignment: .top) { Ink.line.frame(height: 1) }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .background(Ink.background)
         }
-        .background(Ink.background)
     }
 }
 
@@ -255,11 +282,14 @@ struct ComposerAmountOnlyRow: View {
 struct ComposerWhenRow: View {
     @Binding var day: String
     @Binding var time: String
+    var minDay: String? = nil
+    var maxDay: String? = nil
     @State private var open = false
+
     var body: some View {
         VStack(spacing: 0) {
             Button { open.toggle() } label: {
-                Text(stamp)
+                Text(WhenFormat.stamp(day: day, time: time, includeTime: true))
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(Ink.accent)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -268,35 +298,12 @@ struct ComposerWhenRow: View {
             }
             .buttonStyle(PressStyle())
             if open {
-                DatePicker("", selection: binding, displayedComponents: [.date, .hourAndMinute])
-                    .labelsHidden()
-                    .padding(.horizontal, 16)
+                WhenPickerView(day: $day, time: $time, showTime: true, minDay: minDay, maxDay: maxDay)
+                    .padding(.horizontal, 8)
                     .padding(.bottom, 8)
             }
         }
         .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
-    }
-    private var stamp: String {
-        let parts = day.split(separator: "-").map(String.init)
-        guard parts.count == 3 else { return day.isEmpty ? ComposerCopy.pickDate : day }
-        return "\(parts[2])/\(parts[1])/\(parts[0]) \(time)"
-    }
-    private var binding: Binding<Date> {
-        Binding(
-            get: {
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.dateFormat = "yyyy-MM-dd HH:mm"
-                return f.date(from: "\(day) \(time.isEmpty ? clockNow() : time)") ?? Date()
-            },
-            set: { date in
-                day = TodayPage.dayKey(date)
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.dateFormat = "HH:mm"
-                time = f.string(from: date)
-            }
-        )
     }
 }
 
@@ -312,11 +319,13 @@ struct ComposerDatePaidRow: View {
             HStack {
                 Button {
                     if showTime { openPicker.toggle() }
+                    else { openPicker.toggle() }
                 } label: {
-                    Text(stamp)
+                    Text(WhenFormat.stamp(day: day, time: time, includeTime: showTime))
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(Ink.accent)
                 }
+                .buttonStyle(PressStyle())
                 Spacer()
                 Button {
                     paid.toggle()
@@ -333,43 +342,241 @@ struct ComposerDatePaidRow: View {
                     }
                     .foregroundStyle(Ink.accent)
                 }
+                .buttonStyle(PressStyle())
             }
             .padding(.horizontal, 16)
             .frame(minHeight: 48)
-            if openPicker, showTime {
-                DatePicker("", selection: dateBinding, displayedComponents: [.date, .hourAndMinute])
-                    .labelsHidden()
-                    .padding(.horizontal, 16)
+            if openPicker {
+                WhenPickerView(day: $day, time: $time, showTime: showTime)
+                    .padding(.horizontal, 8)
                     .padding(.bottom, 8)
             }
         }
         .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+        .onAppear {
+            if !paid, showTime { openPicker = true }
+        }
     }
+}
 
-    private var stamp: String {
-        let parts = day.split(separator: "-").map(String.init)
-        guard parts.count == 3 else { return day.isEmpty ? ComposerCopy.pickDate : day }
-        let d = "\(parts[2])/\(parts[1])/\(parts[0])"
-        if !showTime || time.isEmpty { return d }
-        return "\(d) \(time)"
-    }
+/// Date-only field for hold/convert / deposit / trip sheets — tap opens day wheel
+/// (no ISO TextField, no compact DatePicker that draws a green circle over the value).
+struct ComposerDateField: View {
+    @Binding var day: String
+    var label: String? = nil
+    var minDay: String? = nil
+    var maxDay: String? = nil
+    @State private var open = false
+    @State private var time = "12:00"
 
-    private var dateBinding: Binding<Date> {
-        Binding(
-            get: {
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.dateFormat = "yyyy-MM-dd HH:mm"
-                return f.date(from: "\(day) \(time.isEmpty ? clockNow() : time)") ?? Date()
-            },
-            set: { date in
-                day = TodayPage.dayKey(date)
-                let f = DateFormatter()
-                f.locale = Locale(identifier: "en_US_POSIX")
-                f.dateFormat = "HH:mm"
-                time = f.string(from: date)
+    var body: some View {
+        VStack(spacing: 0) {
+            Button { open.toggle() } label: {
+                HStack {
+                    if let label {
+                        Text(label).font(.system(size: 15)).foregroundStyle(Ink.muted)
+                        Spacer(minLength: 8)
+                    }
+                    Text(WhenFormat.shortDate(day))
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(Ink.accent)
+                    if label == nil { Spacer(minLength: 0) }
+                }
+                .padding(.horizontal, label == nil ? 0 : 16)
+                .frame(minHeight: label == nil ? 22 : 48)
             }
+            .buttonStyle(PressStyle())
+            if open {
+                WhenPickerView(day: $day, time: $time, showTime: false, minDay: minDay, maxDay: maxDay)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if label != nil { Ink.line.frame(height: 1) }
+        }
+    }
+}
+
+struct WhenPickerView: View {
+    @Binding var day: String
+    @Binding var time: String
+    var showTime: Bool = true
+    var minDay: String? = nil
+    var maxDay: String? = nil
+
+    private var days: [String] { WhenFormat.days(around: day, minDay: minDay, maxDay: maxDay) }
+    private var periods: [String] { Copy.zh ? ["上午", "下午"] : ["AM", "PM"] }
+    private var hours: [Int] { Array(1...12) }
+    private var minutes: [Int] { Array(0...59) }
+
+    private var clock: (ap: Int, hour: Int, minute: Int) { WhenFormat.to12h(time) }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Ink.foreground.opacity(0.12))
+                .frame(height: 36)
+            HStack(spacing: 0) {
+                Picker("", selection: dayBinding) {
+                    ForEach(days, id: \.self) { iso in
+                        Text(WhenFormat.dayLabel(iso)).tag(iso)
+                    }
+                }
+                .pickerStyle(.wheel)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                if showTime {
+                    Picker("", selection: apBinding) {
+                        ForEach(0..<periods.count, id: \.self) { i in
+                            Text(periods[i]).tag(i)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(width: 64)
+                    .clipped()
+                    Picker("", selection: hourBinding) {
+                        ForEach(hours, id: \.self) { h in
+                            Text("\(h)").tag(h)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(width: 52)
+                    .clipped()
+                    Picker("", selection: minuteBinding) {
+                        ForEach(minutes, id: \.self) { m in
+                            Text(String(format: "%02d", m)).tag(m)
+                        }
+                    }
+                    .pickerStyle(.wheel)
+                    .frame(width: 56)
+                    .clipped()
+                }
+            }
+            .frame(height: 180)
+        }
+        .frame(height: 180)
+    }
+
+    private var dayBinding: Binding<String> {
+        Binding(
+            get: { days.contains(day) ? day : (days.first ?? day) },
+            set: { day = $0 }
         )
+    }
+    private var apBinding: Binding<Int> {
+        Binding(
+            get: { clock.ap },
+            set: { setClock(ap: $0, hour: clock.hour, minute: clock.minute) }
+        )
+    }
+    private var hourBinding: Binding<Int> {
+        Binding(
+            get: { clock.hour },
+            set: { setClock(ap: clock.ap, hour: $0, minute: clock.minute) }
+        )
+    }
+    private var minuteBinding: Binding<Int> {
+        Binding(
+            get: { clock.minute },
+            set: { setClock(ap: clock.ap, hour: clock.hour, minute: $0) }
+        )
+    }
+
+    private func setClock(ap: Int, hour: Int, minute: Int) {
+        time = WhenFormat.from12h(ap: ap, hour: hour, minute: minute)
+    }
+}
+
+enum WhenFormat {
+    static func stamp(day: String, time: String, includeTime: Bool) -> String {
+        let short = shortDate(day)
+        if short == ComposerCopy.pickDate { return short }
+        guard includeTime else { return short }
+        let clock = time.isEmpty ? clockNow() : time
+        let parts = clock.split(separator: ":").map { Int($0) ?? 0 }
+        let H = parts.count > 0 ? parts[0] : 0
+        let M = parts.count > 1 ? parts[1] : 0
+        let h12 = H % 12 == 0 ? 12 : H % 12
+        let mm = String(format: "%02d", M)
+        if Copy.zh {
+            let ap = H < 12 ? "上午" : "下午"
+            return "\(short) \(ap)\(h12):\(mm)"
+        }
+        let ap = H < 12 ? "AM" : "PM"
+        return "\(short) \(h12):\(mm) \(ap)"
+    }
+
+    static func shortDate(_ iso: String) -> String {
+        let parts = iso.split(separator: "-").map(String.init)
+        guard parts.count == 3 else { return iso.isEmpty ? ComposerCopy.pickDate : iso }
+        let d = Int(parts[2]) ?? 0
+        let m = Int(parts[1]) ?? 0
+        return "\(d)/\(m)/\(parts[0])"
+    }
+
+    static func dayLabel(_ iso: String) -> String {
+        let today = TodayPage.dayKey(Date())
+        if iso == today { return Copy.zh ? "今天" : "Today" }
+        let parts = iso.split(separator: "-").map { Int($0) ?? 0 }
+        guard parts.count == 3 else { return iso }
+        var comps = DateComponents()
+        comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2]
+        let cal = Calendar.current
+        guard let date = cal.date(from: comps) else { return iso }
+        let week = cal.component(.weekday, from: date) - 1
+        if Copy.zh {
+            let names = ["週日", "週一", "週二", "週三", "週四", "週五", "週六"]
+            return "\(parts[1])月\(parts[2])日 \(names[week])"
+        }
+        let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        return "\(parts[2]) \(names[week]) \(parts[1])"
+    }
+
+    static func to12h(_ time: String) -> (ap: Int, hour: Int, minute: Int) {
+        let parts = time.split(separator: ":").map { Int($0) ?? 0 }
+        let H = parts.count > 0 ? parts[0] : 0
+        let M = max(0, min(59, parts.count > 1 ? parts[1] : 0))
+        let ap = H >= 12 ? 1 : 0
+        let hour = H % 12 == 0 ? 12 : H % 12
+        return (ap, hour, M)
+    }
+
+    static func from12h(ap: Int, hour: Int, minute: Int) -> String {
+        let h12 = min(12, max(1, hour))
+        let hour24 = ap == 0 ? (h12 % 12) : ((h12 % 12) + 12)
+        return String(format: "%02d:%02d", hour24, max(0, min(59, minute)))
+    }
+
+    static func shiftDay(_ iso: String, by days: Int) -> String {
+        let parts = iso.split(separator: "-").map { Int($0) ?? 0 }
+        guard parts.count == 3 else { return iso }
+        var comps = DateComponents()
+        comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2]
+        let cal = Calendar.current
+        guard let date = cal.date(from: comps), let next = cal.date(byAdding: .day, value: days, to: date) else { return iso }
+        return TodayPage.dayKey(next)
+    }
+
+    static func days(around selected: String, minDay: String?, maxDay: String?) -> [String] {
+        let today = TodayPage.dayKey(Date())
+        let from = minDay ?? shiftDay(today, by: -90)
+        let to = maxDay ?? shiftDay(today, by: 364)
+        var start = from
+        var end = to
+        if !selected.isEmpty {
+            if selected < start { start = selected }
+            if selected > end { end = selected }
+        }
+        var out: [String] = []
+        var cursor = start
+        var guardCount = 0
+        while cursor <= end && guardCount < 800 {
+            out.append(cursor)
+            cursor = shiftDay(cursor, by: 1)
+            guardCount += 1
+        }
+        return out.isEmpty ? [today] : out
     }
 }
 
@@ -573,15 +780,46 @@ struct CategoryPickPage: View {
 }
 
 func displayAmount(_ raw: String, _ currency: String) -> String {
-    let cleaned = raw.trimmingCharacters(in: .whitespaces)
-    if cleaned.isEmpty || cleaned == "0" { return "0" }
-    if cleaned.contains(where: { "+-*/×÷−".contains($0) }) { return cleaned }
-    if let n = Double(cleaned.replacingOccurrences(of: ",", with: "")) {
-        if currency == "MILES" { return String(Int(n.rounded())) }
-        if n == n.rounded() { return String(Int(n)) }
-        return String(format: "%g", n)
+    // Web `formatTypingAmount`: plain numbers show "72,000 / HK$", empty/0 → "0 / HK$".
+    let unit: String = {
+        switch currency {
+        case "HKD": return "HK$"
+        case "MILES": return ""
+        case "": return "HK$"
+        default: return currency
+        }
+    }()
+    let cleaned = raw.replacingOccurrences(of: ",", with: "").trimmingCharacters(in: .whitespaces)
+    if cleaned.isEmpty || cleaned == "-" || cleaned == "0" {
+        return unit.isEmpty ? "0" : "0 / \(unit)"
     }
-    return cleaned
+    if cleaned.contains(where: { "+-*/×÷−".contains($0) }) {
+        return cleaned
+    }
+    let neg = cleaned.hasPrefix("-")
+    let body = neg ? String(cleaned.dropFirst()) : cleaned
+    let parts = body.split(separator: ".", omittingEmptySubsequences: false).map(String.init)
+    let intPart = parts.first ?? "0"
+    let grouped = groupTypingDigits(intPart)
+    var shown = (neg ? "-" : "") + grouped
+    if parts.count > 1 {
+        shown += "." + parts[1]
+    } else if body.hasSuffix(".") {
+        shown += "."
+    }
+    if unit.isEmpty { return shown }
+    return "\(shown) / \(unit)"
+}
+
+private func groupTypingDigits(_ s: String) -> String {
+    let digits = s.filter(\.isNumber)
+    if digits.isEmpty { return s }
+    var out = ""
+    for (i, ch) in digits.reversed().enumerated() {
+        if i > 0 && i % 3 == 0 { out.append(",") }
+        out.append(ch)
+    }
+    return String(out.reversed())
 }
 
 func clockNow() -> String {

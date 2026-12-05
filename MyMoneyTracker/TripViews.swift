@@ -613,18 +613,8 @@ struct TripEditorView: View {
             ComposerLabeledRow(label: Copy.zh ? "目的地" : "Destination") {
                 TextField("", text: $destination).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
             }
-            ComposerLabeledRow(label: Copy.zh ? "開始" : "Start") {
-                TextField("yyyy-MM-dd", text: $start)
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Ink.accent)
-            }
-            ComposerLabeledRow(label: Copy.zh ? "結束" : "End") {
-                TextField("yyyy-MM-dd", text: $end)
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Ink.accent)
-            }
+            ComposerDateField(day: $start, label: Copy.zh ? "開始" : "Start")
+            ComposerDateField(day: $end, label: Copy.zh ? "結束" : "End")
             Button { pickStatus = true } label: {
                 ComposerLabeledRow(label: Copy.zh ? "狀態" : "Status") {
                     HStack(spacing: 4) {

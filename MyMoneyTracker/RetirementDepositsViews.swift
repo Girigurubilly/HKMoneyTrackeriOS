@@ -529,18 +529,8 @@ struct TimeDepositEditor: View {
                     .foregroundStyle(Ink.accent)
                     .monospacedDigit()
             }
-            ComposerLabeledRow(label: Copy.zh ? "開始" : "Start") {
-                TextField("yyyy-MM-dd", text: $startDate)
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Ink.accent)
-            }
-            ComposerLabeledRow(label: Copy.zh ? "到期" : "Maturity") {
-                TextField("yyyy-MM-dd", text: $endDate)
-                    .textInputAutocapitalization(.never)
-                    .multilineTextAlignment(.trailing)
-                    .foregroundStyle(Ink.accent)
-            }
+            ComposerDateField(day: $startDate, label: Copy.zh ? "開始" : "Start")
+            ComposerDateField(day: $endDate, label: Copy.zh ? "到期" : "Maturity")
             ComposerLabeledRow(label: Copy.zh ? "利息（可留空）" : "Interest (optional)") {
                 TextField("", text: $interest)
                     .keyboardType(.decimalPad)
@@ -756,18 +746,8 @@ struct MarathonPromoEditor: View {
                             }
                         }
                         .padding(.horizontal, 16)
-                        ComposerLabeledRow(label: Copy.zh ? "開始" : "Start") {
-                            TextField("yyyy-MM-dd", text: bindingFrom(tier.id))
-                                .textInputAutocapitalization(.never)
-                                .multilineTextAlignment(.trailing)
-                                .foregroundStyle(Ink.accent)
-                        }
-                        ComposerLabeledRow(label: Copy.zh ? "結束" : "End") {
-                            TextField("yyyy-MM-dd", text: bindingTo(tier.id))
-                                .textInputAutocapitalization(.never)
-                                .multilineTextAlignment(.trailing)
-                                .foregroundStyle(Ink.accent)
-                        }
+                        ComposerDateField(day: bindingFrom(tier.id), label: Copy.zh ? "開始" : "Start")
+                        ComposerDateField(day: bindingTo(tier.id), label: Copy.zh ? "結束" : "End")
                         HStack {
                             Text(Copy.zh ? "年利率 %" : "Rate %")
                                 .font(.system(size: 15))
