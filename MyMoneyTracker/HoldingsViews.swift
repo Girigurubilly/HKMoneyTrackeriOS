@@ -158,7 +158,7 @@ struct HoldingsPageView: View {
     }
 
     private func delete(_ row: HoldingRow) {
-        var rows = book.rawRows("holdings").filter { ($0["id"] as? String) != row.id }
+        let rows = book.rawRows("holdings").filter { ($0["id"] as? String) != row.id }
         book.replaceRawRows("holdings", rows)
         editing = nil
     }

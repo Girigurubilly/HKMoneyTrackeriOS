@@ -107,7 +107,7 @@ enum TripsCalc {
 
     static func effectiveAnnualBudget(annual: Double, trips: [Trip], year: Int) -> (budget: Double, fromTrips: Bool) {
         if annual > 0 { return (annual, false) }
-        let from = tripBudgetsForYear(trips, year)
+        let from = tripBudgetsForYear(trips, year: year)
         return (from, from > 0)
     }
 
