@@ -483,8 +483,9 @@ struct TodayPage: View {
 }
 
 struct PlanRow: Identifiable {
-    var id, title, date, currency, categoryId, kind: String
+    var id, title, date: String
     var amount: Double
+    var currency, categoryId, kind: String
 }
 
 struct SearchCover: View {
