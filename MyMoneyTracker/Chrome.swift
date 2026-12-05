@@ -268,7 +268,6 @@ struct AddSheet: View {
     @State private var pickTo = false
     @State private var pickCurrency = false
     @State private var pickTrip = false
-    @State private var showBulk = false
     @State private var seeded = false
 
     private var kid: Bool { settings.accessMode == .kid }
@@ -281,8 +280,6 @@ struct AddSheet: View {
                     kind: kind == "income" ? "income" : "expense",
                     selectedId: $categoryId,
                     txKind: $kind,
-                    includeBulk: !kid,
-                    onBulk: { showBulk = true },
                     onCancel: { dismiss() },
                     onPicked: { _ in pickCat = false },
                     showEdit: true
@@ -292,7 +289,6 @@ struct AddSheet: View {
             }
         }
         .onAppear(perform: seed)
-        .sheet(isPresented: $showBulk) { BulkAddSheet() }
         .sheet(isPresented: $pickAccount) { accountPicker($accountId, $pickAccount) }
         .sheet(isPresented: $pickTo) { accountPicker($toAccountId, $pickTo) }
         .sheet(isPresented: $pickCurrency) { currencyPicker }
@@ -307,7 +303,7 @@ struct AddSheet: View {
     private var composer: some View {
         ComposerShellView(
             header: ComposerHeaderBar(
-                center: AnyView(ComposerTypeMenu(kind: $kind, includeBulk: !kid, includeMiles: !kid, onBulk: { showBulk = true })),
+                center: AnyView(ComposerTypeMenu(kind: $kind)),
                 onCancel: { dismiss() },
                 onSave: save
             ),

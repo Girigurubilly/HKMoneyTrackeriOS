@@ -912,7 +912,7 @@ struct AssetsPage: View {
                     .buttonStyle(PressStyle())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 20)
-                    ForEach(Copy.groups, id: \.self) { group in
+                    ForEach(Copy.groups.filter { $0 != "loyalty" }, id: \.self) { group in
                         let rows = visible(group)
                         if editing || !rows.isEmpty || (group == "cash" && !book.bag("deposits").isEmpty) {
                             HStack {
@@ -1084,7 +1084,12 @@ struct AssetsPage: View {
         }
     }
     private func visible(_ group: String) -> [Account] {
-        book.accounts.filter { !$0.hidden && Copy.groupFor($0.type) == group }.sorted { $0.sortOrder < $1.sortOrder }
+        book.accounts.filter {
+            !$0.hidden
+                && Copy.groupFor($0.type) == group
+                && $0.type != "miles"
+                && $0.currency != "MILES"
+        }.sorted { $0.sortOrder < $1.sortOrder }
     }
     private func move(_ account: Account, _ group: String, _ dir: Int) {
         var rows = visible(group)
@@ -1168,7 +1173,7 @@ struct AccountEdit: View {
     @State private var currency = "HKD"
     @State private var holdingSync = ""
     @State private var fx = ""
-    private let types = ["current", "savings", "credit", "debit", "cash", "investment", "mpf", "property", "mortgage", "loan", "fx", "miles"]
+    private let types = ["current", "savings", "credit", "debit", "cash", "investment", "mpf", "property", "mortgage", "loan", "fx"]
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -1213,14 +1218,13 @@ struct AccountEdit: View {
                         .padding(.horizontal, 12)
                         .onChange(of: type) { _ in
                             group = Copy.groupFor(type)
-                            if type == "miles" { include = false }
-                            else if group == "cash" { include = true }
+                            if group == "cash" { include = true }
                         }
                     }
                     Hairline()
                     field(Copy.zh ? "分組" : "Group") {
                         Picker("", selection: $group) {
-                            ForEach(Copy.groups, id: \.self) { Text(Copy.groupTitle($0)).tag($0) }
+                            ForEach(Copy.groups.filter { $0 != "loyalty" }, id: \.self) { Text(Copy.groupTitle($0)).tag($0) }
                         }
                         .pickerStyle(.menu)
                         .padding(.horizontal, 12)
@@ -1315,15 +1319,12 @@ struct BudgetPage: View {
     @State private var showRegularsBoard = false
     @State private var editCapRow: Cap? = nil
     @State private var showLeftInfo = false
+    @State private var regularsCollapsed = true
+    @State private var wishlistCollapsed = true
+    @State private var travelAdhocCollapsed: Bool? = nil
     @Environment(\.layoutMetrics) private var layout
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
-    private var unusedExpenseCategories: [Cat] {
-        let used = Set(rows.map(\.categoryId))
-        return book.categories.filter { cat in
-            cat.kind == "expense" && cat.parentId.isEmpty && !used.contains(cat.id)
-        }.sorted { $0.sortOrder < $1.sortOrder }
-    }
     var body: some View {
         let _ = book.localeTick
         let spent = book.spent(in: month)
@@ -1451,17 +1452,7 @@ struct BudgetPage: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
-                sectionHead(Copy.zh ? "本月一次性" : "One-off this month", more: { showAdhocBoard = true }) { newRecord = RowPick(id: "adhocBudgets") }
-                recordPreview("adhocBudgets") { id in
-                    if let row = book.rawRows("adhocBudgets").first(where: { RawDict.matchId($0, id) }) {
-                        editAdhocMonth = RawDict.adhocMonth(of: row)
-                    } else {
-                        editAdhocMonth = TodayPage.monthKey(Date())
-                    }
-                    editAdhoc = RowPick(id: id)
-                }
-                wishlistBlock
-                travelBudgetStrip
+                adhocBudgetSection
                 HStack {
                     Text(Copy.zh ? "分類預算" : "By category").font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
                     Spacer()
@@ -1493,28 +1484,20 @@ struct BudgetPage: View {
                     }
                     .padding(.top, 8)
                 }
-                if !unusedExpenseCategories.isEmpty {
-                    Text(Copy.zh ? "未設預算嘅開支分類" : "Expense categories without a budget")
-                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
-                        .padding(.horizontal, 20).padding(.top, 12)
-                    Card {
-                        ForEach(Array(unusedExpenseCategories.prefix(8))) { cat in
-                            HStack {
-                                Text(Copy.name(cat.name, cat.nameZh)).foregroundStyle(Ink.foreground)
-                                Spacer()
-                                Button { book.addBudget(categoryId: cat.id, monthly: 0) } label: {
-                                    Text(Copy.zh ? "加入" : "Add").foregroundStyle(Ink.accent)
-                                }
-                            }
-                            .padding(.horizontal, 16).frame(minHeight: 48)
-                        }
+                travelBudgetStrip
+                foldHead(
+                    Copy.zh ? "定期" : "Regulars",
+                    collapsed: regularsCollapsed,
+                    toggle: { regularsCollapsed.toggle() },
+                    more: { showRegularsBoard = true },
+                    add: { newRecord = RowPick(id: "recurring") }
+                )
+                if !regularsCollapsed {
+                    recordPreview("recurring") { id in
+                        editRegular = RowPick(id: id)
                     }
                 }
-
-                sectionHead(Copy.zh ? "定期" : "Regulars", more: { showRegularsBoard = true }) { newRecord = RowPick(id: "recurring") }
-                recordPreview("recurring") { id in
-                    editRegular = RowPick(id: id)
-                }
+                wishlistBlock
             }
             .padding(.bottom, 24)
         }
@@ -1589,27 +1572,170 @@ struct BudgetPage: View {
         return c.isEmpty ? "HKD" : c
     }
 
-    private var wishlistBlock: some View {
-        let rows = book.rawRows("wishlist").prefix(4)
-        return Group {
-            if !rows.isEmpty {
-                Text(Copy.zh ? "願望清單" : "Wishlist")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Ink.foreground)
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                Card {
-                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
-                        if index > 0 { Hairline() }
-                        HStack {
-                            Text(RegularsCalc.string(row["name"]).isEmpty ? RegularsCalc.string(row["label"]) : RegularsCalc.string(row["name"]))
-                                .foregroundStyle(Ink.foreground)
+    private var duringTripNow: Bool {
+        let today = TodayPage.dayKey(Date())
+        return book.trips.contains { $0.status != "cancelled" && !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end }
+    }
+
+    private var travelAdhocOpen: Bool {
+        travelAdhocCollapsed.map { !$0 } ?? duringTripNow
+    }
+
+    private var adhocBudgetSection: some View {
+        let monthRows = book.rawRows("adhocBudgets").filter { row in
+            let when = {
+                let d = RawDict.text(row["date"])
+                if !d.isEmpty { return d }
+                return RawDict.text(row["month"])
+            }()
+            return when.hasPrefix(month) && row["paidOn"] == nil
+        }
+        let travelRows = monthRows.filter { book.isTravelAdhoc($0) }
+        let otherRows = monthRows.filter { !book.isTravelAdhoc($0) }
+        return VStack(alignment: .leading, spacing: 0) {
+            sectionHead(Copy.zh ? "本月一次性" : "One-off this month", more: { showAdhocBoard = true }) {
+                newRecord = RowPick(id: "adhocBudgets")
+            }
+            if otherRows.isEmpty && travelRows.isEmpty {
+                Text(Copy.zh ? "未有紀錄" : "Nothing yet")
+                    .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            } else {
+                if !otherRows.isEmpty {
+                    Text(Copy.zh ? "其他" : "Other")
+                        .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 20).padding(.top, 4)
+                    adhocCard(otherRows)
+                }
+                if !travelRows.isEmpty {
+                    Button {
+                        let open = travelAdhocOpen
+                        travelAdhocCollapsed = open
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "chevron.down")
+                                .rotationEffect(.degrees(travelAdhocOpen ? 0 : -90))
+                                .font(.system(size: 12, weight: .semibold))
+                            Text(Copy.zh ? "旅遊" : "Travel")
+                                .font(.system(size: 12, weight: .semibold))
                             Spacer()
-                            Text(Copy.money(RegularsCalc.number(row["price"]), wishlistCurrency(row))).monospacedDigit()
+                            Text(Copy.money(adhocSum(travelRows), "HKD"))
+                                .font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
                         }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 48)
+                        .foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                        .frame(minHeight: 36)
                     }
+                    .buttonStyle(PressStyle())
+                    if travelAdhocOpen {
+                        adhocCard(travelRows)
+                    }
+                }
+            }
+        }
+    }
+
+    private func adhocSum(_ rows: [[String: Any]]) -> Double {
+        rows.reduce(0.0) { sum, row in
+            sum + book.toHKD(RawDict.number(row["amount"]), RawDict.text(row["currency"], "HKD"))
+        }
+    }
+
+    private func adhocCard(_ rows: [[String: Any]]) -> some View {
+        Card {
+            ForEach(Array(rows.prefix(8).enumerated()), id: \.offset) { index, row in
+                if index > 0 { Hairline() }
+                let id = RawDict.text(row["id"])
+                Button {
+                    editAdhocMonth = RawDict.adhocMonth(of: row)
+                    editAdhoc = RowPick(id: id)
+                } label: {
+                    HStack {
+                        Text(Copy.name(RawDict.text(row["label"]), RawDict.text(row["labelZh"])))
+                            .foregroundStyle(Ink.foreground)
+                        Spacer()
+                        let ccy = RawDict.text(row["currency"], "HKD")
+                        Text(Copy.money(RawDict.number(row["amount"]), ccy.isEmpty ? "HKD" : ccy))
+                            .monospacedDigit().foregroundStyle(Ink.foreground)
+                    }
+                    .padding(.horizontal, 16).frame(minHeight: 48)
+                }
+                .buttonStyle(PressStyle())
+            }
+        }
+        .padding(.top, 6)
+    }
+
+    private func foldHead(_ title: String, collapsed: Bool, toggle: @escaping () -> Void, more: (() -> Void)?, add: @escaping () -> Void) -> some View {
+        HStack(spacing: 8) {
+            Button(action: toggle) {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(collapsed ? -90 : 0))
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(title).font(.system(size: 15, weight: .bold))
+                }
+                .foregroundStyle(Ink.foreground)
+            }
+            .buttonStyle(PressStyle())
+            Spacer()
+            if let more {
+                Button(action: more) {
+                    Text(Copy.zh ? "管理" : "Manage").font(.system(size: 14, weight: .bold)).foregroundStyle(Ink.accent)
+                }
+            }
+            Button(action: add) {
+                HStack(spacing: 2) { Image(systemName: "plus"); Text(Copy.zh ? "新增" : "Add") }
+                    .font(.system(size: 14, weight: .bold)).foregroundStyle(Ink.accent)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 18)
+    }
+
+    private var wishlistBlock: some View {
+        let rows = book.rawRows("wishlist")
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                wishlistCollapsed.toggle()
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.down")
+                        .rotationEffect(.degrees(wishlistCollapsed ? -90 : 0))
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(Copy.zh ? "願望清單" : "Wishlist")
+                        .font(.system(size: 15, weight: .bold))
+                    Spacer()
+                    if !rows.isEmpty {
+                        Text("\(rows.count)")
+                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                }
+                .foregroundStyle(Ink.foreground)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(PressStyle())
+            if !wishlistCollapsed {
+                if rows.isEmpty {
+                    Text(Copy.zh ? "未有願望" : "Wishlist is empty")
+                        .font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                } else {
+                    Card {
+                        ForEach(Array(rows.prefix(8).enumerated()), id: \.offset) { index, row in
+                            if index > 0 { Hairline() }
+                            HStack {
+                                Text(RegularsCalc.string(row["name"]).isEmpty ? RegularsCalc.string(row["label"]) : RegularsCalc.string(row["name"]))
+                                    .foregroundStyle(Ink.foreground)
+                                Spacer()
+                                Text(Copy.money(RegularsCalc.number(row["price"]), wishlistCurrency(row))).monospacedDigit()
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 48)
+                        }
+                    }
+                    .padding(.top, 6)
                 }
             }
         }
@@ -1618,31 +1744,49 @@ struct BudgetPage: View {
     private var travelBudgetStrip: some View {
         let year = Int(month.prefix(4)) ?? Calendar.current.component(.year, from: Date())
         let eff = TripsCalc.effectiveAnnualBudget(annual: book.annualTravelBudget, trips: book.trips, year: year)
-        let ytd = book.trips.filter { $0.start.hasPrefix(String(year)) || $0.end.hasPrefix(String(year)) }
-            .reduce(0.0) { $0 + book.tripMoneySplit(for: $1.id).paid }
+        let ids = book.travelCategoryIds()
+        let ytdRows = book.transactions.map {
+            (date: $0.date, type: $0.type, planned: $0.planned, categoryId: $0.categoryId,
+             tripId: book.tripId(of: $0.id), amount: $0.amount, currency: $0.currency)
+        }
+        let ytd = TripsCalc.travelSpendYtd(txs: ytdRows, year: year, travelIds: ids) { book.toHKD($0, $1) }.total
+        let pct = eff.budget > 0 ? min(1, ytd / eff.budget) : 0
         return NavigationLink {
             TravelHubView()
         } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Copy.zh ? "年度旅遊預算" : "Annual travel budget")
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(Copy.zh ? "本年旅遊合計" : "Travel this year")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(Ink.foreground)
-                    Text((Copy.zh ? "已用 " : "Used ") + Copy.money(ytd, "HKD") + " / " + Copy.money(eff.budget, "HKD"))
+                    Spacer()
+                    Text(Copy.money(ytd, "HKD") + " / " + (eff.budget > 0 ? Copy.money(eff.budget, "HKD") : "—"))
                         .font(.system(size: 12))
                         .foregroundStyle(Ink.muted)
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right").foregroundStyle(Ink.faint)
                 }
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(Ink.faint)
+                if eff.fromTrips {
+                    Text(Copy.zh ? "預算來自行程合計" : "Budget from trip totals")
+                        .font(.system(size: 11)).foregroundStyle(Ink.faint)
+                }
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Ink.line)
+                        Capsule().fill(Ink.accent).frame(width: max(4, geo.size.width * pct))
+                    }
+                }
+                .frame(height: 8)
             }
             .padding(14)
             .background(Ink.elevated)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.top, 12)
         }
         .buttonStyle(PressStyle())
     }
+
 
     private func budgetCapRow(_ cap: Cap, editing: Bool) -> some View {
         let used = book.spent(in: month, category: cap.categoryId)

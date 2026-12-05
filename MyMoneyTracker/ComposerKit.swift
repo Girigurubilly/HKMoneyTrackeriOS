@@ -8,7 +8,6 @@ enum ComposerCopy {
     static var fee: String { Copy.zh ? "費用" : "Expense" } // web add menu; not 支出
     static var income: String { Copy.zh ? "收入" : "Income" }
     static var transfer: String { Copy.zh ? "轉帳" : "Transfer" }
-    static var bulk: String { Copy.zh ? "批量輸入" : "Bulk entry" }
     static var paid: String { Copy.zh ? "已付" : "Paid" }
     static var pickCategory: String { Copy.zh ? "選擇分類" : "Choose a category" }
     static var addRoot: String { Copy.zh ? "新增主分類" : "Add main category" }
@@ -81,72 +80,29 @@ struct ComposerHeaderBar: View {
 
 struct ComposerTypeMenu: View {
     @Binding var kind: String
-    var includeBulk: Bool = true
-    var includeMiles: Bool = false
-    var onBulk: (() -> Void)? = nil
-    @State private var open = false
 
     private var label: String {
         switch kind {
         case "income": return ComposerCopy.income
         case "transfer": return ComposerCopy.transfer
-        case "miles": return Copy.zh ? "里程" : "Miles"
         default: return ComposerCopy.fee
         }
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Button { open.toggle() } label: {
-                HStack(spacing: 4) {
-                    Text(label).font(.system(size: 17, weight: .semibold))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 12, weight: .semibold))
-                        .rotationEffect(.degrees(open ? 180 : 0))
-                }
-                .foregroundStyle(Ink.foreground)
-                .frame(height: 44)
-            }
-            .buttonStyle(PressStyle())
-            if open {
-                VStack(spacing: 0) {
-                    opt("expense", ComposerCopy.fee)
-                    opt("income", ComposerCopy.income)
-                    opt("transfer", ComposerCopy.transfer)
-                    if includeMiles { opt("miles", Copy.zh ? "里程" : "Miles") }
-                    if includeBulk {
-                        Button {
-                            open = false
-                            onBulk?()
-                        } label: {
-                            Text(ComposerCopy.bulk)
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(Ink.accent)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: 44)
-                        }
-                    }
-                }
-                .frame(width: 160)
-                .background(Ink.elevated)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
-                .offset(y: 44)
-                .zIndex(20)
-            }
-        }
-    }
-
-    private func opt(_ id: String, _ title: String) -> some View {
-        Button {
-            kind = id
-            open = false
+        // System Menu — avoids the old ZStack overlay that covered the category grid.
+        Menu {
+            Button(ComposerCopy.fee) { kind = "expense" }
+            Button(ComposerCopy.income) { kind = "income" }
+            Button(ComposerCopy.transfer) { kind = "transfer" }
         } label: {
-            Text(title)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(kind == id ? Ink.accent : Ink.foreground)
-                .frame(maxWidth: .infinity)
-                .frame(height: 44)
+            HStack(spacing: 4) {
+                Text(label).font(.system(size: 17, weight: .semibold))
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 12, weight: .semibold))
+            }
+            .foregroundStyle(Ink.foreground)
+            .frame(height: 44)
         }
     }
 }
@@ -490,8 +446,6 @@ struct CategoryPickPage: View {
     var kind: String // expense | income
     @Binding var selectedId: String
     var txKind: Binding<String>? = nil
-    var includeBulk: Bool = false
-    var onBulk: (() -> Void)? = nil
     var onCancel: () -> Void
     var onPicked: (Cat) -> Void
     var showEdit: Bool = true
@@ -504,9 +458,7 @@ struct CategoryPickPage: View {
         let _ = book.localeTick
         VStack(spacing: 0) {
             ComposerHeaderBar(
-                center: txKind.map { AnyView(ComposerTypeMenu(kind: $0, includeBulk: includeBulk, onBulk: {
-                    onBulk?()
-                })) },
+                center: txKind.map { AnyView(ComposerTypeMenu(kind: $0)) },
                 onCancel: {
                     if !parentId.isEmpty { parentId = "" } else { onCancel() }
                 },

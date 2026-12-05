@@ -560,14 +560,34 @@ final class Book: ObservableObject {
         }.reduce(0) { $0 + abs(toHKD($1.amount, $1.currency)) }
     }
 
+    func categoryTheme(_ id: String) -> String { str(catRaw[id]?["theme"]) }
+
     func travelCategoryIds() -> Set<String> {
-        let parents = categories.filter {
-            let n = ($0.name + " " + $0.nameZh).lowercased()
-            return n.contains("旅") || n.contains("travel") || n.contains("trip") || $0.id.contains("travel")
+        var ids = Set<String>()
+        for c in categories {
+            if categoryTheme(c.id) == "travel" { ids.insert(c.id); continue }
+            let n = (c.name + " " + c.nameZh).lowercased()
+            if n.contains("旅") || n.contains("travel") || n.contains("trip") || c.id.contains("travel") {
+                ids.insert(c.id)
+            }
         }
-        var ids = Set(parents.map(\.id))
-        for c in categories where ids.contains(c.parentId) { ids.insert(c.id) }
+        var grew = true
+        while grew {
+            grew = false
+            for c in categories where !c.parentId.isEmpty && ids.contains(c.parentId) && !ids.contains(c.id) {
+                ids.insert(c.id)
+                grew = true
+            }
+        }
         return ids
+    }
+
+    /// Web `isTravelAdhoc` — trip-linked, planner-linked, or travel-themed category.
+    func isTravelAdhoc(_ row: [String: Any]) -> Bool {
+        if !str(row["tripId"]).isEmpty || !str(row["plannerKey"]).isEmpty { return true }
+        let catId = str(row["categoryId"])
+        guard !catId.isEmpty else { return false }
+        return travelCategoryIds().contains(catId)
     }
 
     func lifePlanInputs() -> LifePlanInputs? {

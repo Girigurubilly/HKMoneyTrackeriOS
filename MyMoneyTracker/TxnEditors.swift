@@ -393,7 +393,7 @@ struct RegularComposerSheet: View {
         ZStack {
             ComposerShellView(
                 header: ComposerHeaderBar(
-                    center: AnyView(ComposerTypeMenu(kind: $kind, includeBulk: false)),
+                    center: AnyView(ComposerTypeMenu(kind: $kind)),
                     onCancel: { dismiss() },
                     onSave: save
                 ),
@@ -668,56 +668,3 @@ struct RegularComposerSheet: View {
 
 // MARK: - Bulk entry (native multi-line; not Apple Pay / screenshots)
 
-struct BulkAddSheet: View {
-    @EnvironmentObject private var book: Book
-    @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var accountId = ""
-    @State private var day = TodayPage.dayKey(Date())
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(Copy.zh ? "每行一筆：金額 備註。例如：\n12.5 咖啡\n80 午餐" : "One per line: amount note. Example:\n12.5 coffee\n80 lunch")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Ink.muted)
-                    .padding(.horizontal, 16)
-                TextEditor(text: $text)
-                    .frame(minHeight: 180)
-                    .padding(8)
-                    .background(Ink.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .padding(.horizontal, 16)
-                Picker(ComposerCopy.account, selection: $accountId) {
-                    ForEach(moneyAccounts(book)) { acc in
-                        Text(Copy.name(acc.name, acc.nameZh)).tag(acc.id)
-                    }
-                }
-                .pickerStyle(.menu)
-                .padding(.horizontal, 16)
-                Spacer()
-            }
-            .padding(.top, 12)
-            .background(Ink.background)
-            .navigationTitle(ComposerCopy.bulk)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(ComposerCopy.save) { save() } }
-            }
-            .onAppear {
-                if accountId.isEmpty { accountId = moneyAccounts(book).first?.id ?? "" }
-            }
-        }
-    }
-
-    private func save() {
-        let lines = text.split(whereSeparator: \.isNewline)
-        for line in lines {
-            let parts = line.trimmingCharacters(in: .whitespaces).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-            guard let first = parts.first, let amt = Double(first.replacingOccurrences(of: ",", with: "")), amt > 0 else { continue }
-            let note = parts.count > 1 ? String(parts[1]) : ""
-            book.addTransaction(type: "expense", amount: amt, accountId: accountId, toAccountId: "", categoryId: "", date: day, note: note, planned: false)
-        }
-        dismiss()
-    }
-}

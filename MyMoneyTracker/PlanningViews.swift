@@ -394,6 +394,8 @@ struct DepositsReportView: View {
     @State private var showBrief = false
     @State private var editingDeposit: RowPick? = nil
     @State private var creatingDeposit = false
+    @State private var creatingPromo = false
+    @State private var editingPromo: RowPick? = nil
 
     var body: some View {
         let _ = book.localeTick
@@ -439,8 +441,23 @@ struct DepositsReportView: View {
                 .padding(16)
             }
 
-            Text(Copy.zh ? "優惠／Marathon" : "Promos / Marathon")
-                .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            HStack {
+                Text(Copy.zh ? "優惠／Marathon" : "Promos / Marathon")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted)
+                Spacer()
+                Button {
+                    creatingPromo = true
+                } label: {
+                    HStack(spacing: 2) {
+                        Image(systemName: "plus")
+                        Text(Copy.zh ? "新增 Marathon" : "Add Marathon")
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Ink.accent)
+                }
+                .buttonStyle(PressStyle())
+            }
+            .padding(.horizontal, 20)
             Card {
                 HStack {
                     Text(Copy.zh ? "剩餘本金合計" : "Residual total")
@@ -449,24 +466,43 @@ struct DepositsReportView: View {
                 }
                 .padding(.horizontal, 16).padding(.top, 12)
                 if promos.isEmpty {
-                    Text(Copy.zh ? "未有優惠存款（可由網頁 JSON 匯入 promoSavings）" : "No promo savings (import promoSavings from web JSON)")
+                    Text(Copy.zh ? "未有優惠存款。撳「新增 Marathon」開波。" : "No promo savings yet. Tap Add Marathon to start.")
                         .font(.system(size: 12)).foregroundStyle(Ink.muted).padding(16)
                 } else {
-                    ForEach(Array(promos.enumerated()), id: \.offset) { i, p in
+                    ForEach(Array(promos.enumerated()), id: \.offset) { _, p in
                         Hairline()
+                        let pid = (p["id"] as? String) ?? ""
                         let title = Copy.name((p["name"] as? String) ?? "", (p["nameZh"] as? String) ?? "")
                         let residual = (p["residualHkd"] as? NSNumber)?.doubleValue ?? 0
                         let ccy = (p["currency"] as? String) ?? "HKD"
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title.isEmpty ? ((p["id"] as? String) ?? "promo") : title)
-                                    .font(.system(size: 14, weight: .medium))
-                                Text(ccy).font(.system(size: 11)).foregroundStyle(Ink.muted)
-                            }
-                            Spacer()
-                            Text(Copy.money(residual, ccy)).monospacedDigit()
+                        let schedule = p["rateSchedule"] as? [[String: Any]] ?? []
+                        let tiers = schedule.enumerated().map { i, step in
+                            MarathonTier(
+                                id: "saved-\(i)",
+                                from: (step["from"] as? String) ?? "",
+                                to: (step["to"] as? String) ?? "",
+                                rate: (step["rate"] as? NSNumber)?.doubleValue ?? 0
+                            )
                         }
-                        .padding(.horizontal, 16).frame(minHeight: 48)
+                        let est = MarathonCalc.marathonInterest(amount: residual, tiers: tiers)
+                        Button {
+                            if !pid.isEmpty { editingPromo = RowPick(id: pid) }
+                        } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(title.isEmpty ? (pid.isEmpty ? "promo" : pid) : title)
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(Ink.foreground)
+                                    Text(ccy + (est.total > 0 ? " · +" + Copy.money(est.total, ccy) : ""))
+                                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                                }
+                                Spacer()
+                                Text(Copy.money(residual, ccy)).monospacedDigit().foregroundStyle(Ink.foreground)
+                                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 52)
+                        }
+                        .buttonStyle(PressStyle())
                     }
                 }
             }
@@ -510,22 +546,39 @@ struct DepositsReportView: View {
                     Text(Copy.zh ? "未有定期存款" : "No deposits").foregroundStyle(Ink.muted).padding(16)
                 }
             }
-            Button {
-                creatingDeposit = true
-            } label: {
-                Text(Copy.zh ? "新增定期存款" : "Add time deposit")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.white)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(Ink.accent)
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            HStack(spacing: 10) {
+                Button {
+                    creatingDeposit = true
+                } label: {
+                    Text(Copy.zh ? "新增定期" : "Add TD")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Ink.accent)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+                Button {
+                    creatingPromo = true
+                } label: {
+                    Text(Copy.zh ? "新增 Marathon" : "Add Marathon")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.accent)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Ink.line, lineWidth: 1))
+                }
+                .buttonStyle(PressStyle())
             }
-            .buttonStyle(PressStyle())
             .padding(.horizontal, 16)
         }
         .sheet(isPresented: $creatingDeposit) { TimeDepositEditor(rowId: nil) }
         .sheet(item: $editingDeposit) { pick in TimeDepositEditor(rowId: pick.id) }
+        .sheet(isPresented: $creatingPromo) { MarathonPromoEditor(rowId: nil) }
+        .sheet(item: $editingPromo) { pick in MarathonPromoEditor(rowId: pick.id) }
         .sheet(isPresented: $showBrief) {
             NavigationStack {
                 List {

@@ -40,6 +40,7 @@
 		A1C000000000000000000080 /* BudgetActualsCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000081 /* BudgetActualsCalc.swift */; };
 		A1C000000000000000000082 /* LayoutChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000083 /* LayoutChrome.swift */; };
 		A1C000000000000000000084 /* ScreenHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000085 /* ScreenHelpers.swift */; };
+		A1C000000000000000000094 /* MarathonCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000095 /* MarathonCalc.swift */; };
 		A1C000000000000000000092 /* RetirementDepositsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000093 /* RetirementDepositsViews.swift */; };
 		A1C000000000000000000090 /* CategoryIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000091 /* CategoryIcons.swift */; };
 		A1C000000000000000000065 /* QuoteFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000075 /* QuoteFetch.swift */; };
@@ -64,6 +65,7 @@
 		A1C000000000000000000011 /* RegularsCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/RegularsCalc.swift; sourceTree = "<group>"; };
 		A1C000000000000000000012 /* AddLinkParse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/AddLinkParse.swift; sourceTree = "<group>"; };
 		A1C000000000000000000013 /* DepositInterestCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/DepositInterestCalc.swift; sourceTree = "<group>"; };
+		A1C000000000000000000095 /* MarathonCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/MarathonCalc.swift; sourceTree = "<group>"; };
 		A1C000000000000000000014 /* YearlyProjectionCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/YearlyProjectionCalc.swift; sourceTree = "<group>"; };
 		A1C000000000000000000015 /* LifePlanCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/LifePlanCalc.swift; sourceTree = "<group>"; };
 		A1C000000000000000000016 /* WebSnapshotIO.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/WebSnapshotIO.swift; sourceTree = "<group>"; };
@@ -129,6 +131,7 @@
 				A1C000000000000000000011 /* RegularsCalc.swift */,
 				A1C000000000000000000012 /* AddLinkParse.swift */,
 				A1C000000000000000000013 /* DepositInterestCalc.swift */,
+				A1C000000000000000000095 /* MarathonCalc.swift */,
 				A1C000000000000000000014 /* YearlyProjectionCalc.swift */,
 				A1C000000000000000000015 /* LifePlanCalc.swift */,
 				A1C000000000000000000016 /* WebSnapshotIO.swift */,
@@ -248,6 +251,7 @@
 				A1C000000000000000000080 /* BudgetActualsCalc.swift in Sources */,
 				A1C000000000000000000082 /* LayoutChrome.swift in Sources */,
 				A1C000000000000000000084 /* ScreenHelpers.swift in Sources */,
+				A1C000000000000000000094 /* MarathonCalc.swift in Sources */,
 				A1C000000000000000000092 /* RetirementDepositsViews.swift in Sources */,
 				A1C000000000000000000090 /* CategoryIcons.swift in Sources */,
 				A1C000000000000000000065 /* QuoteFetch.swift in Sources */,

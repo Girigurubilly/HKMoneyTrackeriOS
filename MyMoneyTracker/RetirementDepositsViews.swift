@@ -485,3 +485,238 @@ struct TimeDepositEditor: View {
         dismiss()
     }
 }
+
+/// Marathon / promo saving editor — port of web `PromoEditor` in reports-deposits.tsx.
+struct MarathonPromoEditor: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    var rowId: String?
+    @State private var name = ""
+    @State private var accountId = ""
+    @State private var amount = ""
+    @State private var currency = "HKD"
+    @State private var access = "unknown"
+    @State private var tiers: [MarathonTier] = []
+    @State private var rateText: [String: String] = [:]
+
+    private var priced: [MarathonTier] {
+        tiers.map { t in
+            let n = Double(rateText[t.id] ?? "") ?? t.rate
+            return MarathonTier(id: t.id, from: t.from, to: t.to, rate: n.isFinite ? n : 0)
+        }
+    }
+
+    private var estimate: MarathonInterestResult {
+        MarathonCalc.marathonInterest(amount: PadMath.resolve(amount), tiers: priced)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Text(Copy.zh
+                         ? "預設欄位係公開嘅 Marathon 檔期參考，可以改日期同利率。"
+                         : "Seeded from published Marathon bands — every date and rate stays editable.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Section(Copy.zh ? "優惠存款" : "Promo saving") {
+                    TextField(Copy.zh ? "名稱" : "Name", text: $name)
+                    Picker(Copy.zh ? "連結帳戶" : "Linked account", selection: $accountId) {
+                        Text(Copy.zh ? "冇指定" : "None").tag("")
+                        ForEach(book.accounts.filter { $0.currency != "MILES" && $0.type != "miles" }) { acc in
+                            Text(Copy.name(acc.name, acc.nameZh)).tag(acc.id)
+                        }
+                    }
+                    Picker(Copy.zh ? "貨幣" : "Currency", selection: $currency) {
+                        Text("HKD").tag("HKD")
+                        Text("USD").tag("USD")
+                    }
+                    .onChange(of: currency) { next in
+                        guard rowId == nil else { return }
+                        seedTiers(for: next)
+                    }
+                    TextField(Copy.zh ? "本金" : "Amount", text: $amount).keyboardType(.decimalPad)
+                }
+                Section(Copy.zh ? "利率檔期" : "Rate tiers") {
+                    ForEach(Array(tiers.enumerated()), id: \.element.id) { index, tier in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text("\(index + 1)").font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                Button(role: .destructive) {
+                                    tiers.removeAll { $0.id == tier.id }
+                                    rateText[tier.id] = nil
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                            }
+                            TextField(Copy.zh ? "開始 yyyy-MM-dd" : "Start yyyy-MM-dd", text: bindingFrom(tier.id))
+                                .textInputAutocapitalization(.never)
+                            TextField(Copy.zh ? "結束 yyyy-MM-dd" : "End yyyy-MM-dd", text: bindingTo(tier.id))
+                                .textInputAutocapitalization(.never)
+                            HStack {
+                                TextField(Copy.zh ? "年利率 %" : "Rate %", text: bindingRate(tier.id))
+                                    .keyboardType(.decimalPad)
+                                Spacer()
+                                let row = estimate.rows.first { $0.id == tier.id }
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(Copy.zh ? "\(row?.days ?? 0) 日" : "\(row?.days ?? 0) days")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Text("+" + Copy.money(row?.interest ?? 0, currency))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(Ink.income)
+                                        .monospacedDigit()
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                    Button(Copy.zh ? "新增檔期" : "Add tier") { addTier() }
+                }
+                if estimate.overlap {
+                    Section {
+                        Text(Copy.zh ? "檔期日期有重疊，利息估算可能重複計算。" : "Tier dates overlap — interest may be double-counted.")
+                            .font(.footnote)
+                            .foregroundStyle(Ink.expense)
+                    }
+                }
+                Section {
+                    HStack {
+                        Text(Copy.zh ? "估算利息" : "Estimated interest")
+                        Spacer()
+                        Text("+" + Copy.money(estimate.total, currency))
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Ink.income)
+                            .monospacedDigit()
+                    }
+                    Picker(Copy.zh ? "資金靈活度" : "Accessibility", selection: $access) {
+                        Text(Copy.zh ? "未知" : "Unknown").tag("unknown")
+                        Text(Copy.zh ? "可動用" : "Accessible").tag("accessible")
+                        Text(Copy.zh ? "受限" : "Restricted").tag("restricted")
+                    }
+                }
+                if rowId != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            if let id = rowId { book.deleteRow("promoSavings", id) }
+                            dismiss()
+                        } label: { Text(Copy.zh ? "刪除" : "Delete") }
+                    }
+                }
+            }
+            .navigationTitle(rowId == nil
+                             ? (Copy.zh ? "新增 Marathon" : "Add Marathon")
+                             : (Copy.zh ? "編輯優惠存款" : "Edit promo"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button(Copy.zh ? "儲存" : "Save", action: save) }
+            }
+            .onAppear(perform: load)
+        }
+    }
+
+    private func bindingFrom(_ id: String) -> Binding<String> {
+        Binding(
+            get: { tiers.first { $0.id == id }?.from ?? "" },
+            set: { v in if let i = tiers.firstIndex(where: { $0.id == id }) { tiers[i].from = v } }
+        )
+    }
+    private func bindingTo(_ id: String) -> Binding<String> {
+        Binding(
+            get: { tiers.first { $0.id == id }?.to ?? "" },
+            set: { v in if let i = tiers.firstIndex(where: { $0.id == id }) { tiers[i].to = v } }
+        )
+    }
+    private func bindingRate(_ id: String) -> Binding<String> {
+        Binding(
+            get: { rateText[id] ?? "" },
+            set: { rateText[id] = $0 }
+        )
+    }
+
+    private func seedTiers(for ccy: String) {
+        let seeded = MarathonCalc.scbMarathonTiers(currency: ccy)
+        tiers = seeded
+        rateText = Dictionary(uniqueKeysWithValues: seeded.map { ($0.id, String(format: "%g", $0.rate)) })
+    }
+
+    private func addTier() {
+        let last = tiers.last
+        let from = last.map { dayAfter($0.to) } ?? TodayPage.dayKey(Date())
+        let id = "tier-\(UUID().uuidString.prefix(6).lowercased())"
+        let rate = last.map { Double(rateText[$0.id] ?? "") ?? $0.rate } ?? 0
+        tiers.append(MarathonTier(id: id, from: from, to: from, rate: rate))
+        rateText[id] = String(format: "%g", rate)
+    }
+
+    private func dayAfter(_ iso: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withFullDate, .withDashSeparatorInDate]
+        f.timeZone = TimeZone(secondsFromGMT: 0)
+        guard let d = f.date(from: iso), let next = Calendar(identifier: .gregorian).date(byAdding: .day, value: 1, to: d) else {
+            return iso
+        }
+        return f.string(from: next)
+    }
+
+    private func load() {
+        if name.isEmpty {
+            name = Copy.zh ? "渣打 Marathon" : "SCB Marathon"
+        }
+        guard let id = rowId, let row = book.rawRows("promoSavings").first(where: { ($0["id"] as? String) == id }) else {
+            accountId = book.accounts.first { $0.currency != "MILES" && $0.type != "miles" && !$0.hidden }?.id ?? ""
+            seedTiers(for: currency)
+            return
+        }
+        name = Copy.name((row["name"] as? String) ?? "", (row["nameZh"] as? String) ?? "")
+        if name.isEmpty { name = Copy.zh ? "渣打 Marathon" : "SCB Marathon" }
+        accountId = (row["accountId"] as? String) ?? ""
+        currency = ((row["currency"] as? String) ?? "HKD").uppercased() == "USD" ? "USD" : "HKD"
+        amount = {
+            let n = (row["residualHkd"] as? NSNumber)?.doubleValue ?? 0
+            return n == 0 ? "" : String(format: "%g", n)
+        }()
+        access = (row["accessibility"] as? String) ?? "unknown"
+        let schedule = row["rateSchedule"] as? [[String: Any]] ?? []
+        if schedule.isEmpty {
+            seedTiers(for: currency)
+        } else {
+            tiers = schedule.enumerated().map { i, step in
+                MarathonTier(
+                    id: "tier-\(i + 1)",
+                    from: (step["from"] as? String) ?? "",
+                    to: (step["to"] as? String) ?? "",
+                    rate: (step["rate"] as? NSNumber)?.doubleValue ?? 0
+                )
+            }
+            rateText = Dictionary(uniqueKeysWithValues: tiers.map { ($0.id, String(format: "%g", $0.rate)) })
+        }
+    }
+
+    private func save() {
+        let residual = PadMath.resolve(amount)
+        let usable = priced.filter { MarathonCalc.inclusiveDays($0.from, $0.to) > 0 && $0.rate > 0 }
+        guard residual > 0, !usable.isEmpty else { return }
+        let ends = priced.map(\.to).filter { !$0.isEmpty }.sorted()
+        let id = rowId ?? "promo-\(UUID().uuidString.prefix(8).lowercased())"
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? (Copy.zh ? "渣打 Marathon" : "SCB Marathon")
+            : name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var row: [String: Any] = [
+            "id": id,
+            "accountId": accountId,
+            "residualHkd": residual,
+            "currency": currency,
+            "rateSchedule": priced.map { ["from": $0.from, "to": $0.to, "rate": $0.rate] as [String: Any] },
+            "arrangementEnd": ends.last ?? "",
+            "accessibility": access,
+            "distinctFromTd": true,
+            "name": label,
+            "nameZh": label,
+        ]
+        book.saveRow("promoSavings", row)
+        dismiss()
+    }
+}
