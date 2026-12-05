@@ -61,6 +61,9 @@ struct ReportDetail: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
     var id: String
+    @State private var spendPreset = "month"
+    @State private var spendTab = "expense"
+    @State private var spendFocus = ""
     private var month: String { TodayPage.monthKey(Date()) }
     var body: some View {
         ScrollView {
@@ -101,16 +104,6 @@ struct ReportDetail: View {
         case "living": return Copy.zh ? "生活" : "Living"
         case "travel": return Copy.zh ? "旅程" : "Travel"
         default: return Copy.zh ? "退休" : "Retirement"
-        }
-    }
-    private var slices: [(String, Double, Color)] {
-        var totals: [String: Double] = [:]
-        for tx in book.transactions where !tx.planned && tx.type == "expense" && tx.date.hasPrefix(month) {
-            totals[tx.categoryId, default: 0] += book.toHKD(tx.amount, tx.currency)
-        }
-        return totals.sorted { $0.value > $1.value }.prefix(8).enumerated().map { index, pair in
-            let name = book.categories.first { $0.id == pair.key }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "其他" : "Other")
-            return (name, pair.value, Ink.chart[index % Ink.chart.count])
         }
     }
     private var dashboard: some View {
@@ -174,26 +167,166 @@ struct ReportDetail: View {
         .frame(minHeight: 44)
     }
     private var spend: some View {
-        VStack(spacing: 12) {
-            Text(Copy.money(slices.reduce(0) { $0 + $1.1 }, "HKD"))
-                .font(.system(size: 32, weight: .semibold)).monospacedDigit()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20)
-            Card {
-                Donut(slices: slices.map { ($0.1, $0.2) }).frame(height: 220).padding(16)
-            }
-            Card {
-                ForEach(Array(slices.enumerated()), id: \.offset) { index, slice in
-                    if index > 0 { Hairline() }
-                    HStack {
-                        Circle().fill(slice.2).frame(width: 10, height: 10)
-                        Text(slice.0).foregroundStyle(Ink.foreground)
-                        Spacer()
-                        Text(Copy.money(slice.1, "HKD")).monospacedDigit().foregroundStyle(Ink.muted)
+        let rows = spendRows
+        let total = rows.reduce(0) { $0 + $1.1 }
+        let income = periodSum("income")
+        let expense = periodSum("expense")
+        return VStack(alignment: .leading, spacing: 12) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach([
+                        ("month", Copy.zh ? "本月" : "This month"),
+                        ("last", Copy.zh ? "上月" : "Last month"),
+                        ("year", Copy.zh ? "今年" : "This year"),
+                        ("lastYear", Copy.zh ? "去年" : "Last year"),
+                        ("all", Copy.zh ? "全部" : "All"),
+                    ], id: \.0) { item in
+                        Button { spendPreset = item.0; spendFocus = "" } label: {
+                            Text(item.1)
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(spendPreset == item.0 ? Color.white : Ink.foreground)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(spendPreset == item.0 ? Ink.accent : Ink.elevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 48)
+                }
+                .padding(.horizontal, 16)
+            }
+            HStack(spacing: 0) {
+                ForEach([("expense", Copy.zh ? "支出" : "Expense"), ("income", Copy.zh ? "收入" : "Income"), ("both", Copy.zh ? "合計" : "Both")], id: \.0) { item in
+                    Button { spendTab = item.0; spendFocus = "" } label: {
+                        Text(item.1)
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(spendTab == item.0 ? Ink.foreground : Ink.muted)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 36)
+                            .background(spendTab == item.0 ? Ink.background : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
                 }
             }
+            .padding(4)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+            Card {
+                spendStat(Copy.zh ? "收入" : "Income", Copy.money(income, "HKD"), Ink.income)
+                Hairline()
+                spendStat(Copy.zh ? "支出" : "Expense", Copy.money(expense, "HKD"), Ink.expense)
+                Hairline()
+                spendStat(Copy.zh ? "淨額" : "Net", (income - expense >= 0 ? "+" : "−") + Copy.money(abs(income - expense), "HKD"), income - expense >= 0 ? Ink.income : Ink.expense)
+            }
+            ZStack {
+                Donut(slices: rows.map { ($0.1, $0.2) }).frame(width: 220, height: 220)
+                VStack(spacing: 2) {
+                    Text(Copy.money(total, "HKD")).font(.system(size: 13, weight: .semibold)).monospacedDigit().multilineTextAlignment(.center)
+                    Text(spendFocus.isEmpty ? (spendTab == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "支出" : "Expense")) : (book.categories.first { $0.id == spendFocus }.map { Copy.name($0.name, $0.nameZh) } ?? ""))
+                        .font(.system(size: 11)).foregroundStyle(Ink.muted)
+                }
+                .frame(width: 110)
+            }
+            .frame(maxWidth: .infinity)
+            if !spendFocus.isEmpty {
+                Button { spendFocus = "" } label: {
+                    HStack(spacing: 4) { Image(systemName: "chevron.left"); Text(Copy.zh ? "返回" : "Back") }
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
+                }
+                .padding(.horizontal, 20)
+            }
+            VStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, slice in
+                    if index > 0 { Hairline() }
+                    Button { openSpend(slice.3) } label: {
+                        HStack(spacing: 10) {
+                            Circle().fill(slice.2).frame(width: 10, height: 10)
+                            Text(slice.0).foregroundStyle(Ink.foreground).lineLimit(1)
+                            Spacer()
+                            Text(Copy.money(slice.1, "HKD")).monospacedDigit().foregroundStyle(Ink.muted)
+                            Text(total > 0 ? "\(Int((slice.1 / total * 100).rounded()))%" : "")
+                                .font(.system(size: 12)).foregroundStyle(Ink.faint).frame(width: 36, alignment: .trailing)
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+        }
+    }
+    private func spendStat(_ label: String, _ value: String, _ tone: Color) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Ink.muted)
+            Spacer()
+            Text(value).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(tone)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+    }
+    private func openSpend(_ id: String) {
+        if spendFocus.isEmpty && book.categories.contains(where: { $0.parentId == id }) {
+            spendFocus = id
+        }
+    }
+    private var spendRows: [(String, Double, Color, String)] {
+        let bounds = spendBounds
+        var totals: [String: Double] = [:]
+        for tx in book.transactions where !tx.planned && inSpend(tx) && (bounds.0.isEmpty || (tx.date >= bounds.0 && tx.date <= bounds.1)) {
+            let id = tx.categoryId.isEmpty ? "other" : tx.categoryId
+            totals[id, default: 0] += book.toHKD(tx.amount, tx.currency)
+        }
+        if spendFocus.isEmpty {
+            var rolled: [String: Double] = [:]
+            for (id, value) in totals {
+                let parent = book.categories.first { $0.id == id }?.parentId ?? ""
+                let key = parent.isEmpty ? id : parent
+                rolled[key, default: 0] += value
+            }
+            totals = rolled
+        } else {
+            totals = totals.filter { id, _ in
+                id == spendFocus || book.categories.first { $0.id == id }?.parentId == spendFocus
+            }
+        }
+        return totals.sorted { $0.value > $1.value }.enumerated().map { index, pair in
+            let name = book.categories.first { $0.id == pair.key }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "其他" : "Other")
+            return (name, pair.value, Ink.chart[index % Ink.chart.count], pair.key)
+        }
+    }
+    private func inSpend(_ tx: Txn) -> Bool {
+        if spendTab == "income" { return tx.type == "income" }
+        if spendTab == "both" { return tx.type == "income" || tx.type == "expense" }
+        return tx.type == "expense"
+    }
+    private func periodSum(_ type: String) -> Double {
+        let bounds = spendBounds
+        return book.transactions.filter { tx in
+            !tx.planned && tx.type == type && (bounds.0.isEmpty || (tx.date >= bounds.0 && tx.date <= bounds.1))
+        }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) }
+    }
+    private var spendBounds: (String, String) {
+        let today = TodayPage.dayKey(Date())
+        let year = Int(today.prefix(4)) ?? 2026
+        let month = Int(today.dropFirst(5).prefix(2)) ?? 1
+        switch spendPreset {
+        case "last":
+            let prevYear = month == 1 ? year - 1 : year
+            let prevMonth = month == 1 ? 12 : month - 1
+            let key = String(format: "%04d-%02d", prevYear, prevMonth)
+            return (key + "-01", key + "-31")
+        case "year": return ("\(year)-01-01", "\(year)-12-31")
+        case "lastYear": return ("\(year - 1)-01-01", "\(year - 1)-12-31")
+        case "all": return ("", "")
+        default:
+            let key = String(today.prefix(7))
+            return (key + "-01", key + "-31")
         }
     }
     private var flow: some View {
@@ -625,44 +758,164 @@ struct FxEditor: View {
 
 struct CategoryEditor: View {
     @EnvironmentObject private var book: Book
-    @State private var name = ""
     @State private var kind = "expense"
+    @State private var parentId = ""
+    @State private var editing: Cat? = nil
+    @State private var creating = false
     var body: some View {
+        let _ = book.localeTick
         VStack(alignment: .leading, spacing: 12) {
-            Card {
-                TextField(Copy.zh ? "新分類" : "New category", text: $name).padding(16)
-                Hairline()
-                HStack {
-                    ForEach(["expense", "income"], id: \.self) { item in
-                        Button(item == "expense" ? (Copy.zh ? "支出" : "Expense") : (Copy.zh ? "收入" : "Income")) { kind = item }
-                            .foregroundStyle(kind == item ? Ink.accent : Ink.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 12)
+            HStack {
+                Menu {
+                    Button(Copy.zh ? "支出" : "Expense") { kind = "expense"; parentId = "" }
+                    Button(Copy.zh ? "收入" : "Income") { kind = "income"; parentId = "" }
+                } label: {
+                    HStack(spacing: 4) {
+                        Text(kind == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "支出" : "Expense"))
+                        Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+                    }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Ink.foreground)
+                }
+                Spacer()
+                Button(Copy.zh ? "新增" : "New") { creating = true }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Ink.accent)
+            }
+            .padding(.horizontal, 20)
+            if !parentId.isEmpty {
+                Button { parentId = "" } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                        Text(book.categories.first { $0.id == parentId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "返回" : "Back"))
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Ink.accent)
+                }
+                .padding(.horizontal, 20)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 18) {
+                ForEach(shown) { cat in
+                    Button { tap(cat) } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                Circle().fill(Ink.elevated).frame(width: 52, height: 52)
+                                Image(systemName: CategoryGrid.symbol(for: cat, icon: book.categoryIcon(cat.id)))
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(Ink.foreground)
+                            }
+                            Text(Copy.name(cat.name, cat.nameZh))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Ink.foreground)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .frame(height: 28)
+                        }
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .sheet(item: $editing) { cat in CategoryForm(existing: cat) }
+        .sheet(isPresented: $creating) { CategoryForm(existing: nil, kind: kind, parentId: parentId) }
+    }
+    private var shown: [Cat] {
+        let pool = book.categories.filter { kind == "income" ? $0.kind != "expense" : $0.kind != "income" }
+        let rows = parentId.isEmpty ? pool.filter { $0.parentId.isEmpty } : pool.filter { $0.parentId == parentId }
+        return rows.sorted { $0.sortOrder < $1.sortOrder }
+    }
+    private func tap(_ cat: Cat) {
+        if parentId.isEmpty && book.categories.contains(where: { $0.parentId == cat.id }) {
+            parentId = cat.id
+            return
+        }
+        editing = cat
+    }
+}
+
+struct CategoryForm: View {
+    @EnvironmentObject private var book: Book
+    @Environment(\.dismiss) private var dismiss
+    var existing: Cat?
+    var kind = "expense"
+    var parentId = ""
+    @State private var name = ""
+    @State private var pickedKind = "expense"
+    @State private var pickedParent = ""
+    @State private var icon = "wallet"
+    private let icons = ["utensils", "train", "plane", "home", "wallet", "shield", "graduation", "piggy", "user", "film", "heart", "briefcase", "gift", "shopping", "car", "coffee"]
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    TextField(Copy.zh ? "名稱" : "Name", text: $name)
+                        .padding(16)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Menu {
+                        Button(Copy.zh ? "支出" : "Expense") { pickedKind = "expense" }
+                        Button(Copy.zh ? "收入" : "Income") { pickedKind = "income" }
+                    } label: {
+                        HStack {
+                            Text(Copy.zh ? "種類" : "Kind")
+                            Spacer()
+                            Text(pickedKind == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "支出" : "Expense")).foregroundStyle(Ink.accent)
+                        }
+                        .padding(16)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    Menu {
+                        Button(Copy.zh ? "沒有上層" : "No parent") { pickedParent = "" }
+                        ForEach(book.categories.filter { $0.parentId.isEmpty && $0.id != existing?.id }) { cat in
+                            Button(Copy.name(cat.name, cat.nameZh)) { pickedParent = cat.id }
+                        }
+                    } label: {
+                        HStack {
+                            Text(Copy.zh ? "上層" : "Parent")
+                            Spacer()
+                            Text(book.categories.first { $0.id == pickedParent }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "沒有上層" : "No parent")).foregroundStyle(Ink.accent)
+                        }
+                        .padding(16)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    Text(Copy.zh ? "圖示" : "Icon").font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 4)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 12) {
+                        ForEach(icons, id: \.self) { name in
+                            Button { icon = name } label: {
+                                Image(systemName: CategoryGrid.symbol(name))
+                                    .font(.system(size: 20))
+                                    .frame(width: 52, height: 52)
+                                    .background(icon == name ? Ink.accentSoft : Ink.elevated)
+                                    .clipShape(Circle())
+                                    .foregroundStyle(icon == name ? Ink.accent : Ink.foreground)
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                    }
+                }
+                .padding(16)
+            }
+            .background(Ink.background)
+            .navigationTitle(existing == nil ? (Copy.zh ? "新分類" : "New category") : (Copy.zh ? "編輯分類" : "Edit category"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(Copy.zh ? "儲存" : "Save") {
+                        book.saveCategory(id: existing?.id, name: name, kind: pickedKind, parentId: pickedParent, icon: icon)
+                        dismiss()
                     }
                 }
             }
-            Button(Copy.zh ? "加入分類" : "Add category") {
-                let trimmed = name.trimmingCharacters(in: .whitespaces)
-                guard !trimmed.isEmpty else { return }
-                book.addCategory(name: trimmed, kind: kind)
-                name = ""
-            }
-            .foregroundStyle(Color.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 48)
-            .background(Ink.accent)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.horizontal, 16)
-            Card {
-                ForEach(book.categories.filter { $0.parentId.isEmpty }) { cat in
-                    HStack {
-                        Text(Copy.name(cat.name, cat.nameZh)).foregroundStyle(Ink.foreground)
-                        Spacer()
-                        Text(cat.kind == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "支出" : "Expense")).foregroundStyle(Ink.muted)
-                    }
-                    .padding(.horizontal, 16).frame(minHeight: 48)
-                }
-            }
+        }
+        .onAppear {
+            name = existing.map { Copy.name($0.name, $0.nameZh) } ?? ""
+            pickedKind = existing?.kind.isEmpty == false ? (existing?.kind ?? kind) : kind
+            pickedParent = existing?.parentId ?? parentId
+            icon = existing.flatMap { book.categoryIcon($0.id).isEmpty ? nil : book.categoryIcon($0.id) } ?? "wallet"
         }
     }
 }

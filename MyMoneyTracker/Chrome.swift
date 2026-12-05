@@ -264,7 +264,10 @@ struct AddSheet: View {
             }
         }
         .onAppear {
-            if accountId.isEmpty { accountId = book.accounts.first { !$0.hidden }?.id ?? "" }
+            if accountId.isEmpty {
+                accountId = book.accounts.first { !$0.hidden && $0.type != "miles" && $0.currency != "MILES" }?.id
+                    ?? book.accounts.first { !$0.hidden }?.id ?? ""
+            }
         }
     }
 
@@ -276,7 +279,17 @@ struct AddSheet: View {
         HStack {
             Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
             Spacer()
-            Text(kindTitle).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.foreground)
+            Menu {
+                Button(Copy.zh ? "支出" : "Expense") { kind = "expense" }
+                Button(Copy.zh ? "收入" : "Income") { kind = "income" }
+                Button(Copy.zh ? "轉帳" : "Transfer") { kind = "transfer" }
+            } label: {
+                HStack(spacing: 4) {
+                    Text(kindTitle).font(.system(size: 17, weight: .semibold))
+                    Image(systemName: "chevron.down").font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(Ink.foreground)
+            }
             Spacer()
             Button(Copy.zh ? "儲存" : "Save") { save() }.disabled(!canSave).foregroundStyle(canSave ? Ink.accent : Ink.faint)
         }
@@ -294,22 +307,6 @@ struct AddSheet: View {
 
     private var form: some View {
         VStack(alignment: .trailing, spacing: 12) {
-            HStack(spacing: 0) {
-                ForEach(["expense", "income", "transfer"], id: \.self) { item in
-                    Button { kind = item } label: {
-                        Text(label(item))
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(kind == item ? Ink.accent : Ink.muted)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background(kind == item ? Ink.accentSoft : Color.clear)
-                    }
-                    .buttonStyle(PressStyle())
-                }
-            }
-            .background(Ink.elevated)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 16)
             Text(Copy.money(PadMath.resolve(amount), currency))
                 .font(.system(size: 40, weight: .bold, design: .rounded))
                 .monospacedDigit()
@@ -413,9 +410,6 @@ struct AddSheet: View {
         let filtered = all.filter { kind == "income" ? $0.kind != "expense" : $0.kind != "income" }
         return filtered.isEmpty ? all : filtered
     }
-    private func label(_ item: String) -> String {
-        item == "expense" ? (Copy.zh ? "支出" : "Expense") : item == "income" ? (Copy.zh ? "收入" : "Income") : (Copy.zh ? "轉帳" : "Transfer")
-    }
     private func save() {
         book.addTransaction(type: kind, amount: PadMath.resolve(amount), accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: day, note: note)
         dismiss()
@@ -450,7 +444,7 @@ struct CategoryGrid: View {
                             ZStack {
                                 Circle().fill(selected == cat.id ? Color(red: 1, green: 0.925, blue: 0.925) : Ink.elevated)
                                     .frame(width: 52, height: 52)
-                                Image(systemName: Self.symbol(book.categoryIcon(cat.id)))
+                                Image(systemName: Self.symbol(for: cat, icon: book.categoryIcon(cat.id)))
                                     .font(.system(size: 20))
                                     .foregroundStyle(selected == cat.id ? Ink.expense : Ink.foreground)
                             }
@@ -481,6 +475,24 @@ struct CategoryGrid: View {
         }
         selected = cat.id
     }
+    static func symbol(for cat: Cat, icon: String) -> String {
+        let mapped = symbol(icon)
+        if mapped != "circle.grid.2x2.fill" { return mapped }
+        let n = (cat.name + " " + cat.nameZh).lowercased()
+        if n.contains("教") || n.contains("edu") { return "graduationcap.fill" }
+        if n.contains("保") || n.contains("insur") { return "shield.fill" }
+        if n.contains("積金") || n.contains("mpf") { return "building.columns.fill" }
+        if n.contains("個人") || n.contains("personal") { return "person.fill" }
+        if n.contains("飲") || n.contains("食") || n.contains("food") || n.contains("meal") { return "fork.knife" }
+        if n.contains("房") || n.contains("home") || n.contains("house") { return "house.fill" }
+        if n.contains("交通") || n.contains("transport") { return "tram.fill" }
+        if n.contains("旅") || n.contains("travel") || n.contains("機票") { return "airplane" }
+        if n.contains("娛") || n.contains("樂") { return "film.fill" }
+        if n.contains("購") || n.contains("shop") { return "bag.fill" }
+        if n.contains("醫") || n.contains("health") { return "cross.case.fill" }
+        if n.contains("收入") || n.contains("薪") { return "briefcase.fill" }
+        return "circle.grid.2x2.fill"
+    }
     static func symbol(_ name: String) -> String {
         switch name {
         case "utensils", "utensils-crossed": return "fork.knife"
@@ -492,6 +504,10 @@ struct CategoryGrid: View {
         case "briefcase": return "briefcase.fill"
         case "gift": return "gift.fill"
         case "heart", "health": return "heart.fill"
+        case "shield": return "shield.fill"
+        case "graduation", "graduationcap": return "graduationcap.fill"
+        case "piggy", "landmark": return "building.columns.fill"
+        case "user": return "person.fill"
         case "shopping", "bag": return "bag.fill"
         case "film": return "film.fill"
         case "coffee": return "cup.and.saucer.fill"

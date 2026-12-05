@@ -179,6 +179,33 @@ final class Book: ObservableObject {
         persist()
     }
 
+    func saveCategory(id: String?, name: String, kind: String, parentId: String, icon: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return }
+        if let id, let index = categories.firstIndex(where: { $0.id == id }) {
+            categories[index].name = trimmed
+            categories[index].nameZh = trimmed
+            categories[index].kind = kind
+            categories[index].parentId = parentId
+            var raw = catRaw[id] ?? [:]
+            raw["id"] = id
+            raw["name"] = trimmed
+            raw["nameZh"] = trimmed
+            raw["kind"] = kind
+            raw["icon"] = icon
+            if parentId.isEmpty { raw.removeValue(forKey: "parentId") } else { raw["parentId"] = parentId }
+            catRaw[id] = raw
+        } else {
+            let newId = UUID().uuidString
+            let order = (categories.map(\.sortOrder).max() ?? 0) + 1
+            categories.append(Cat(id: newId, name: trimmed, nameZh: trimmed, kind: kind, parentId: parentId, sortOrder: order))
+            var raw: [String: Any] = ["id": newId, "name": trimmed, "nameZh": trimmed, "kind": kind, "icon": icon, "sortOrder": order]
+            if !parentId.isEmpty { raw["parentId"] = parentId }
+            catRaw[newId] = raw
+        }
+        persist()
+    }
+
     func addCategory(name: String, kind: String) {
         let id = UUID().uuidString
         let order = (categories.map(\.sortOrder).max() ?? 0) + 1
