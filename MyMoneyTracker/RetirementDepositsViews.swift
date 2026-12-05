@@ -532,7 +532,7 @@ struct MarathonPromoEditor: View {
                         Text("HKD").tag("HKD")
                         Text("USD").tag("USD")
                     }
-                    .onChange(of: currency) { next in
+                    .onChange(of: currency) { _, next in
                         guard rowId == nil else { return }
                         seedTiers(for: next)
                     }

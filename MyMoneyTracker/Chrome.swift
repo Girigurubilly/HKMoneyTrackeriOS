@@ -293,7 +293,7 @@ struct AddSheet: View {
         .sheet(isPresented: $pickTo) { accountPicker($toAccountId, $pickTo) }
         .sheet(isPresented: $pickCurrency) { currencyPicker }
         .sheet(isPresented: $pickTrip) { tripPicker }
-        .onChange(of: kind) { _ in
+        .onChange(of: kind) { _, _ in
             if kind == "transfer" || kind == "miles" { pickCat = false }
             else if categoryId.isEmpty { pickCat = true }
             if kind == "income" { doSplit = false; adhoc = false }

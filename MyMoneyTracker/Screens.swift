@@ -33,7 +33,7 @@ struct AppShell: View {
             if book.pendingAdd != nil { adding = true }
             if !tabSlots.contains(tab) { tab = tabSlots.first ?? .today }
         }
-        .onChange(of: book.pendingAdd) { _ in
+        .onChange(of: book.pendingAdd) { _, _ in
             if book.pendingAdd != nil { adding = true }
         }
         .sheet(isPresented: Binding(
@@ -42,10 +42,10 @@ struct AppShell: View {
         )) {
             TripPlannerInboxSheet()
         }
-        .onChange(of: scenePhase) { phase in
+        .onChange(of: scenePhase) { _, phase in
             if phase == .background { settings.lockNow() }
         }
-        .onChange(of: settings.accessMode) { _ in
+        .onChange(of: settings.accessMode) { _, _ in
             if !tabSlots.contains(tab) { tab = tabSlots.first ?? .today }
             settings.bumpPaint()
         }
@@ -1216,7 +1216,7 @@ struct AccountEdit: View {
                         }
                         .pickerStyle(.menu)
                         .padding(.horizontal, 12)
-                        .onChange(of: type) { _ in
+                        .onChange(of: type) { _, _ in
                             group = Copy.groupFor(type)
                             if group == "cash" { include = true }
                         }

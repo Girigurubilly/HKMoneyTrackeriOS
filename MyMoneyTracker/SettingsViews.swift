@@ -132,7 +132,7 @@ struct AppearanceSettingsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .padding(.horizontal, 16)
-                .onChange(of: photoItem) { item in
+                .onChange(of: photoItem) { _, item in
                     guard let item else { return }
                     Task {
                         if let data = try? await item.loadTransferable(type: Data.self),

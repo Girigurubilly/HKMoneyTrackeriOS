@@ -46,12 +46,22 @@ enum MarathonCalc {
     }
 
     static func tiersOverlap(_ tiers: [MarathonTier]) -> Bool {
-        let spans = tiers
-            .filter { !$0.from.isEmpty && !$0.to.isEmpty && $0.to >= $0.from }
-            .map { ($0.from, $0.to) }
-            .sorted { $0.0 == $1.0 ? $0.1 < $1.1 : $0.0 < $1.0 }
+        struct Span {
+            var from: String
+            var to: String
+        }
+        var spans: [Span] = []
+        for t in tiers {
+            guard !t.from.isEmpty, !t.to.isEmpty, t.to >= t.from else { continue }
+            spans.append(Span(from: t.from, to: t.to))
+        }
+        spans.sort { a, b in
+            if a.from != b.from { return a.from < b.from }
+            return a.to < b.to
+        }
+        guard spans.count >= 2 else { return false }
         for i in 1..<spans.count {
-            if spans[i].0 <= spans[i - 1].1 { return true }
+            if spans[i].from <= spans[i - 1].to { return true }
         }
         return false
     }

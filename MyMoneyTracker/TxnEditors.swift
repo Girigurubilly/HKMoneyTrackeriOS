@@ -481,7 +481,7 @@ struct RegularComposerSheet: View {
             }
         }
         .onAppear(perform: seed)
-        .onChange(of: kind) { _ in
+        .onChange(of: kind) { _, _ in
             if kind == "income" { doSplit = false }
             if kind == "transfer" { pickCat = false }
         }
