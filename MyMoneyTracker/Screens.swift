@@ -1322,6 +1322,9 @@ struct BudgetPage: View {
     @State private var regularsCollapsed = true
     @State private var wishlistCollapsed = true
     @State private var travelAdhocCollapsed: Bool? = nil
+    @State private var postAdhoc: BagDictPick? = nil
+    @State private var convertWish: BagDictPick? = nil
+    @State private var editWish: RowPick? = nil
     @Environment(\.layoutMetrics) private var layout
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
@@ -1519,6 +1522,15 @@ struct BudgetPage: View {
         .sheet(item: $editAdhoc) { pick in
             AdhocComposerSheet(rowId: pick.id, lockMonth: editAdhocMonth)
         }
+        .sheet(item: $postAdhoc) { pick in
+            PostAdhocSheet(row: pick.row)
+        }
+        .sheet(item: $convertWish) { pick in
+            WishlistConvertSheet(row: pick.row)
+        }
+        .sheet(item: $editWish) { pick in
+            RecordEdit(storeKey: "wishlist", rowId: pick.id)
+        }
         .sheet(item: $editRegular) { pick in
             RegularComposerSheet(rowId: pick.id)
         }
@@ -1604,7 +1616,7 @@ struct BudgetPage: View {
                     Text(Copy.zh ? "其他" : "Other")
                         .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.muted)
                         .padding(.horizontal, 20).padding(.top, 4)
-                    adhocCard(otherRows)
+                    adhocCard(otherRows, travel: false)
                 }
                 if !travelRows.isEmpty {
                     Button {
@@ -1628,7 +1640,7 @@ struct BudgetPage: View {
                     }
                     .buttonStyle(PressStyle())
                     if travelAdhocOpen {
-                        adhocCard(travelRows)
+                        adhocCard(travelRows, travel: true)
                     }
                 }
             }
@@ -1641,29 +1653,80 @@ struct BudgetPage: View {
         }
     }
 
-    private func adhocCard(_ rows: [[String: Any]]) -> some View {
+    private func adhocCard(_ rows: [[String: Any]], travel: Bool) -> some View {
         Card {
             ForEach(Array(rows.prefix(8).enumerated()), id: \.offset) { index, row in
                 if index > 0 { Hairline() }
                 let id = RawDict.text(row["id"])
-                Button {
-                    editAdhocMonth = RawDict.adhocMonth(of: row)
-                    editAdhoc = RowPick(id: id)
-                } label: {
-                    HStack {
-                        Text(Copy.name(RawDict.text(row["label"]), RawDict.text(row["labelZh"])))
-                            .foregroundStyle(Ink.foreground)
-                        Spacer()
-                        let ccy = RawDict.text(row["currency"], "HKD")
-                        Text(Copy.money(RawDict.number(row["amount"]), ccy.isEmpty ? "HKD" : ccy))
-                            .monospacedDigit().foregroundStyle(Ink.foreground)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        editAdhocMonth = RawDict.adhocMonth(of: row)
+                        editAdhoc = RowPick(id: id)
+                    } label: {
+                        HStack {
+                            Text(Copy.name(RawDict.text(row["label"]), RawDict.text(row["labelZh"])))
+                                .foregroundStyle(Ink.foreground)
+                            Spacer()
+                            let ccy = RawDict.text(row["currency"], "HKD")
+                            Text(Copy.money(RawDict.number(row["amount"]), ccy.isEmpty ? "HKD" : ccy))
+                                .monospacedDigit().foregroundStyle(Ink.foreground)
+                        }
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 48)
+                    .buttonStyle(PressStyle())
+                    HStack(spacing: 8) {
+                        Button {
+                            postAdhoc = BagDictPick(id: id, row: row)
+                        } label: {
+                            Text(Copy.zh ? "入帳" : "Post")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Ink.accent)
+                                .padding(.horizontal, 12)
+                                .frame(height: 32)
+                                .background(Ink.accent.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                        if !travel {
+                            Button {
+                                moveAdhocToWishlist(row)
+                            } label: {
+                                Text(Copy.zh ? "願望清單" : "Wishlist")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(Ink.foreground)
+                                    .padding(.horizontal, 12)
+                                    .frame(height: 32)
+                                    .background(Ink.elevated)
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(PressStyle())
+                        }
+                        Spacer(minLength: 0)
+                    }
                 }
-                .buttonStyle(PressStyle())
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
             }
         }
         .padding(.top, 6)
+    }
+
+    private func moveAdhocToWishlist(_ row: [String: Any]) {
+        let id = RawDict.text(row["id"])
+        guard !id.isEmpty else { return }
+        let wid = "w-" + String(Int(Date().timeIntervalSince1970 * 1000))
+        let ccyRaw = RawDict.text(row["currency"], "HKD")
+        let ccy = ccyRaw.isEmpty ? "HKD" : ccyRaw
+        var wish: [String: Any] = [
+            "id": wid,
+            "name": RawDict.text(row["label"]),
+            "nameZh": RawDict.text(row["labelZh"]),
+            "price": RawDict.number(row["amount"]),
+            "currency": ccy,
+        ]
+        let cat = RawDict.text(row["categoryId"])
+        if !cat.isEmpty { wish["categoryId"] = cat }
+        book.saveRow("wishlist", wish)
+        book.deleteRow("adhocBudgets", id)
     }
 
     private func foldHead(_ title: String, collapsed: Bool, toggle: @escaping () -> Void, more: (() -> Void)?, add: @escaping () -> Void) -> some View {
@@ -1725,13 +1788,41 @@ struct BudgetPage: View {
                     Card {
                         ForEach(Array(rows.prefix(8).enumerated()), id: \.offset) { index, row in
                             if index > 0 { Hairline() }
-                            HStack {
-                                Text(RegularsCalc.string(row["name"]).isEmpty ? RegularsCalc.string(row["label"]) : RegularsCalc.string(row["name"]))
-                                    .foregroundStyle(Ink.foreground)
-                                Spacer()
-                                Text(Copy.money(RegularsCalc.number(row["price"]), wishlistCurrency(row))).monospacedDigit()
+                            let id = RawDict.text(row["id"])
+                            HStack(spacing: 8) {
+                                Button {
+                                    if !id.isEmpty { editWish = RowPick(id: id) }
+                                } label: {
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(RegularsCalc.string(row["name"]).isEmpty ? RegularsCalc.string(row["label"]) : RegularsCalc.string(row["name"]))
+                                                .foregroundStyle(Ink.foreground)
+                                                .lineLimit(1)
+                                            Text(Copy.money(RegularsCalc.number(row["price"]), wishlistCurrency(row)))
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Ink.muted)
+                                                .monospacedDigit()
+                                        }
+                                        Spacer(minLength: 0)
+                                    }
+                                }
+                                .buttonStyle(PressStyle())
+                                Button {
+                                    convertWish = BagDictPick(id: id.isEmpty ? "w-\(index)" : id, row: row)
+                                } label: {
+                                    Text(Copy.zh ? "轉成開支紀錄" : "Record as expense")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Ink.accent)
+                                        .padding(.horizontal, 10)
+                                        .frame(height: 36)
+                                        .background(Ink.accent.opacity(0.12))
+                                        .clipShape(Capsule())
+                                        .lineLimit(1)
+                                }
+                                .buttonStyle(PressStyle())
                             }
-                            .padding(.horizontal, 16)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
                             .frame(minHeight: 48)
                         }
                     }

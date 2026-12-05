@@ -311,6 +311,7 @@ struct AdhocBoard: View {
     @State private var editLockMonth = TodayPage.monthKey(Date())
     @State private var creating = false
     @State private var createLockMonth = TodayPage.monthKey(Date())
+    @State private var posting: BagDictPick? = nil
     var body: some View {
         let today = TodayPage.dayKey(Date())
         let month = String(today.prefix(7))
@@ -336,6 +337,7 @@ struct AdhocBoard: View {
         }
         .sheet(isPresented: $creating) { AdhocComposerSheet(rowId: nil, lockMonth: createLockMonth) }
         .sheet(item: $editing) { pick in AdhocComposerSheet(rowId: pick.id, lockMonth: editLockMonth) }
+        .sheet(item: $posting) { pick in PostAdhocSheet(row: pick.row) }
     }
     private func bucket(_ title: String, _ rows: [[String: Any]]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -344,10 +346,12 @@ struct AdhocBoard: View {
                 if rows.isEmpty { Text(Copy.zh ? "未有" : "None").foregroundStyle(Ink.muted).padding(16) }
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Hairline() }
+                    let id = text(row["id"])
+                    let travel = book.isTravelAdhoc(row)
                     VStack(alignment: .leading, spacing: 8) {
                         Button {
                             editLockMonth = RawDict.adhocMonth(of: row)
-                            editing = RowPick(id: text(row["id"]))
+                            editing = RowPick(id: id)
                         } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -360,15 +364,32 @@ struct AdhocBoard: View {
                         }
                         .buttonStyle(PressStyle())
                         if row["paidOn"] == nil {
-                            HStack(spacing: 16) {
-                                Button(Copy.zh ? "入帳" : "Post") { post(row) }
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Ink.accent)
-                                if when(row) > TodayPage.dayKey(Date()) {
-                                    Button(Copy.zh ? "願望清單" : "Wishlist") { toWishlist(row) }
-                                        .font(.system(size: 14, weight: .semibold))
+                            HStack(spacing: 8) {
+                                Button {
+                                    posting = BagDictPick(id: id, row: row)
+                                } label: {
+                                    Text(Copy.zh ? "入帳" : "Post")
+                                        .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(Ink.accent)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 32)
+                                        .background(Ink.accent.opacity(0.12))
+                                        .clipShape(Capsule())
                                 }
+                                .buttonStyle(PressStyle())
+                                if !travel {
+                                    Button { toWishlist(row) } label: {
+                                        Text(Copy.zh ? "願望清單" : "Wishlist")
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(Ink.foreground)
+                                            .padding(.horizontal, 12)
+                                            .frame(height: 32)
+                                            .background(Ink.elevated)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(PressStyle())
+                                }
+                                Spacer(minLength: 0)
                             }
                         }
                     }
@@ -377,15 +398,6 @@ struct AdhocBoard: View {
                 }
             }
         }
-    }
-    private func post(_ row: [String: Any]) {
-        let account = text(row["accountId"]).isEmpty ? (book.accounts.first { !$0.hidden && $0.type != "miles" }?.id ?? "") : text(row["accountId"])
-        let whenIso = when(row)
-        let date = whenIso.count == 7 ? whenIso + "-01" : whenIso
-        book.addTransaction(type: "expense", amount: num(row["amount"]), accountId: account, toAccountId: "", categoryId: text(row["categoryId"]), date: date, note: Copy.name(text(row["label"]), text(row["labelZh"])), tripId: text(row["tripId"]), adhoc: true, currency: text(row["currency"]).isEmpty ? nil : text(row["currency"]))
-        var paid = row
-        paid["paidOn"] = TodayPage.dayKey(Date())
-        book.saveRow("adhocBudgets", paid)
     }
     private func toWishlist(_ row: [String: Any]) {
         let id = text(row["id"])
@@ -414,6 +426,7 @@ struct WishlistBoard: View {
     @EnvironmentObject private var book: Book
     @State private var editing: RowPick? = nil
     @State private var creating = false
+    @State private var converting: BagDictPick? = nil
     var body: some View {
         let rows = book.rawRows("wishlist")
         VStack(alignment: .leading, spacing: 12) {
@@ -426,30 +439,41 @@ struct WishlistBoard: View {
                 if rows.isEmpty { Text(Copy.zh ? "未有想買" : "Nothing saved").foregroundStyle(Ink.muted).padding(16) }
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Hairline() }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button { editing = RowPick(id: text(row["id"])) } label: {
+                    let id = text(row["id"])
+                    HStack(spacing: 8) {
+                        Button { editing = RowPick(id: id) } label: {
                             HStack {
-                                Text(text(row["name"]).isEmpty ? text(row["label"]) : text(row["name"])).foregroundStyle(Ink.foreground)
-                                Spacer()
-                                Text(Copy.money(num(row["price"]), text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]))).fontWeight(.semibold).monospacedDigit()
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(text(row["name"]).isEmpty ? text(row["label"]) : text(row["name"])).foregroundStyle(Ink.foreground)
+                                    Text(Copy.money(num(row["price"]), text(row["currency"]).isEmpty ? "HKD" : text(row["currency"])))
+                                        .font(.system(size: 12)).foregroundStyle(Ink.muted).monospacedDigit()
+                                }
+                                Spacer(minLength: 0)
                             }
                         }
                         .buttonStyle(PressStyle())
-                        Button(Copy.zh ? "轉做一次性" : "Make one-off") {
-                            let id = UUID().uuidString
-                            book.saveRow("adhocBudgets", ["id": id, "label": text(row["name"]), "labelZh": text(row["name"]), "amount": num(row["price"]), "currency": text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]), "month": String(TodayPage.dayKey(Date()).prefix(7))])
-                            book.deleteRow("wishlist", text(row["id"]))
+                        Button {
+                            converting = BagDictPick(id: id.isEmpty ? "w-\(index)" : id, row: row)
+                        } label: {
+                            Text(Copy.zh ? "轉成開支紀錄" : "Record as expense")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(Ink.accent)
+                                .padding(.horizontal, 10)
+                                .frame(height: 36)
+                                .background(Ink.accent.opacity(0.12))
+                                .clipShape(Capsule())
+                                .lineLimit(1)
                         }
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Ink.accent)
+                        .buttonStyle(PressStyle())
                     }
-                    .padding(.horizontal, 16)
+                    .padding(.horizontal, 12)
                     .padding(.vertical, 8)
                 }
             }
         }
         .sheet(isPresented: $creating) { RecordEdit(storeKey: "wishlist", rowId: nil) }
         .sheet(item: $editing) { pick in RecordEdit(storeKey: "wishlist", rowId: pick.id) }
+        .sheet(item: $converting) { pick in WishlistConvertSheet(row: pick.row) }
     }
     private func text(_ value: Any?) -> String { value as? String ?? (value as? NSNumber)?.stringValue ?? "" }
     private func num(_ value: Any?) -> Double { (value as? NSNumber)?.doubleValue ?? Double(text(value)) ?? 0 }
