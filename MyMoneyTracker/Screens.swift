@@ -54,8 +54,9 @@ struct AppShell: View {
         }
     }
 
-    /// System `TabView` so Duo can place tabs in the vertical system toolbar / inner sidebar.
-    /// Custom side rails are gone — they stay in content and never enter the Duo bar.
+    /// System `TabView` only — Duo moves tabs into the vertical system toolbar on the
+    /// outer cover and on landscape inner. Do not use `.sidebarAdaptable` / `.sidebar`
+    /// placement: that is a leading sidebar and can hide the bottom tab bar in portrait.
     @ViewBuilder
     private var systemTabShell: some View {
         if #available(iOS 18.0, *) {
@@ -66,8 +67,6 @@ struct AppShell: View {
                     }
                 }
             }
-            .tabViewStyle(.sidebarAdaptable)
-            .modifier(DuoSidebarPlacement())
         } else {
             TabView(selection: $tab) {
                 ForEach(tabSlots) { slot in
@@ -134,17 +133,6 @@ struct AppShell: View {
     }
 }
 
-/// iOS 27 Duo: prefer sidebar on the inner display when `sidebarAdaptable` is active.
-private struct DuoSidebarPlacement: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 27.0, *) {
-            content.defaultTabBarPlacement(.sidebar)
-        } else {
-            content
-        }
-    }
-}
-
 struct TodayPage: View {
     @EnvironmentObject private var book: Book
     @Binding var adding: Bool
@@ -154,7 +142,18 @@ struct TodayPage: View {
     @State private var searching = false
     @State private var scheduleOpen = true
     @State private var postConfirm: PlanRow? = nil
+    @State private var systemVerticalBar = false
     @Environment(\.layoutMetrics) private var layout
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    /// Duo vertical toolbar pose: system edge, external screen, or landscape.
+    private var useToolbarAdd: Bool {
+        if systemVerticalBar { return true }
+        if layout.prefersVerticalSystemChrome { return true }
+        if verticalSizeClass == .compact { return true }
+        return false
+    }
+
     var body: some View {
         let _ = book.localeTick
         let spent = book.spent(in: month)
@@ -172,10 +171,11 @@ struct TodayPage: View {
                             todayStack(spent: spent, income: income, cap: cap, thisMonth: thisMonth)
                         }
                     }
-                    .padding(.bottom, 96)
+                    .padding(.bottom, useToolbarAdd ? 24 : 96)
                 }
                 .background(Ink.background)
-                if !searching {
+                // Phone / inner portrait: content FAB. Vertical Duo bar: system toolbar item instead.
+                if !searching && !useToolbarAdd && layout.showsContentFAB {
                     DuoSafeFAB(action: { adding = true }) {
                         Image(systemName: "plus")
                             .font(.system(size: 26, weight: .semibold))
@@ -189,7 +189,21 @@ struct TodayPage: View {
                 }
                 if searching { SearchCover(open: $searching) }
             }
-            .toolbar(.hidden, for: .navigationBar)
+            .background(ToolbarVerticalBarProbe(active: $systemVerticalBar))
+            // Keep navigation chrome available so Duo can lift toolbar items into the vertical bar.
+            // Custom month header stays in content; hide only the default title chrome when using the FAB pose.
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(useToolbarAdd ? .automatic : .hidden, for: .navigationBar)
+            .toolbar {
+                if useToolbarAdd {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button { adding = true } label: {
+                            Label(Copy.zh ? "記一筆" : "Add", systemImage: "plus")
+                        }
+                    }
+                }
+            }
             .confirmationDialog(
                 Copy.zh ? "入帳？" : "Post this?",
                 isPresented: Binding(get: { postConfirm != nil }, set: { if !$0 { postConfirm = nil } }),
@@ -293,7 +307,9 @@ struct TodayPage: View {
                 Spacer(minLength: 8)
                 Button { book.flipLocale() } label: { Text(Copy.zh ? "繁" : "EN").font(.system(size: 15, weight: .bold)).frame(width: 44, height: 44) }
                 Button { searching = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 20)).frame(width: 44, height: 44) }
-                Button { adding = true } label: { Image(systemName: "plus").font(.system(size: 24)).frame(width: 44, height: 44) }
+                if !useToolbarAdd {
+                    Button { adding = true } label: { Image(systemName: "plus").font(.system(size: 24)).frame(width: 44, height: 44) }
+                }
             }
             .foregroundStyle(Ink.accent)
             .padding(.horizontal, 12)

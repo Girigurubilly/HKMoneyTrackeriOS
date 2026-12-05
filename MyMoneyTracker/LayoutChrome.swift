@@ -2,7 +2,8 @@ import SwiftUI
 import UIKit
 
 /// Content layout hints. Navigation chrome itself is the system `TabView`
-/// (Duo places it in the vertical toolbar / sidebar — do not draw a custom rail).
+/// so Duo can move tabs into the vertical system toolbar. Do not draw a
+/// custom rail or force `.sidebarAdaptable` (that is a leading sidebar, not the Duo bar).
 enum ShellChrome: Equatable {
     case compact
     case roomy
@@ -16,9 +17,11 @@ struct LayoutMetrics: Equatable {
 
     /// Web `roomy` — enough width for Today two-column spread.
     var roomy: Bool { width >= 560 }
-    /// Web `rail` / large regular width — system sidebarAdaptable will prefer a sidebar.
+    /// Wide content (two columns / denser reports). Not a cue to use a sidebar tab style.
     var wide: Bool { width >= 900 && height >= 520 }
     var short: Bool { height <= 480 }
+    /// Landscape or cover-like aspect where Duo presents bars vertically.
+    var landscapeLike: Bool { height < width }
 
     var chrome: ShellChrome {
         if wide { return .wide }
@@ -26,15 +29,19 @@ struct LayoutMetrics: Equatable {
         return .compact
     }
 
-    /// Content FAB is fine on compact phones; on Duo the system tab bar owns the edge.
-    /// Still allow a content FAB — pad it away from a vertical bar via `toolbarVerticalEdge`.
-    var showsContentFAB: Bool { true }
+    /// Prefer system toolbar Add (icon+title) over a content FAB when the vertical Duo bar is likely.
+    var prefersVerticalSystemChrome: Bool {
+        isExternal || landscapeLike || short
+    }
+
+    /// Content FAB only on phone-like portrait (inner portrait / Pro).
+    var showsContentFAB: Bool { !prefersVerticalSystemChrome }
 
     var todaySpread: Bool { roomy }
     var pageSpread: Bool { roomy }
 
     /// Back-compat alias used by older call sites.
-    var showsBottomDock: Bool { !wide }
+    var showsBottomDock: Bool { !prefersVerticalSystemChrome }
 
     static func resolve(size: CGSize, isExternal: Bool) -> LayoutMetrics {
         LayoutMetrics(width: size.width, height: size.height, isExternal: isExternal)
@@ -89,8 +96,40 @@ struct DuoSafeFAB<Label: View>: View {
     var body: some View {
         Button(action: action, label: label)
             .buttonStyle(PressStyle())
-            // Keep inside safe area; on short/cover widths leave a little extra trailing inset.
             .padding(.trailing, layout.short || layout.width < 500 ? 20 : 16)
             .padding(.bottom, 16)
+    }
+}
+
+/// Reads `toolbarVerticalEdge` when available (iOS 27 Duo SDK).
+/// `nil` edge means horizontal bars (inner portrait / Pro); non-nil means vertical Duo toolbar.
+struct ToolbarVerticalBarProbe: View {
+    @Binding var active: Bool
+
+    var body: some View {
+        if #available(iOS 27.0, *) {
+            ToolbarVerticalBarProbeInner(active: $active)
+        } else {
+            Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
+        }
+    }
+}
+
+@available(iOS 27.0, *)
+private struct ToolbarVerticalBarProbeInner: View {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    @Binding var active: Bool
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onAppear { sync() }
+            .onChange(of: edge != nil) { _, _ in sync() }
+    }
+
+    private func sync() {
+        let next = edge != nil
+        if active != next { active = next }
     }
 }
