@@ -101,13 +101,13 @@ struct DuoSafeFAB<Label: View>: View {
     }
 }
 
-/// Reads `toolbarVerticalEdge` when available (iOS 27 Duo SDK).
+/// Reads `toolbarVerticalEdge` when available (iOS 27.1 Duo SDK).
 /// `nil` edge means horizontal bars (inner portrait / Pro); non-nil means vertical Duo toolbar.
 struct ToolbarVerticalBarProbe: View {
     @Binding var active: Bool
 
     var body: some View {
-        if #available(iOS 27.0, *) {
+        if #available(iOS 27.1, *) {
             ToolbarVerticalBarProbeInner(active: $active)
         } else {
             Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
@@ -115,7 +115,7 @@ struct ToolbarVerticalBarProbe: View {
     }
 }
 
-@available(iOS 27.0, *)
+@available(iOS 27.1, *)
 private struct ToolbarVerticalBarProbeInner: View {
     @Environment(\.toolbarVerticalEdge) private var edge
     @Binding var active: Bool
