@@ -4,14 +4,10 @@ import UIKit
 @main
 struct MyMoneyTrackerApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var book = Book()
 
     var body: some Scene {
         WindowGroup {
-            NativeTabs()
-                .environmentObject(book)
-                .background(OrientationAnchor())
-                .tint(Color(red: 0.05, green: 0.36, blue: 0.34))
+            RootView()
         }
     }
 }
@@ -19,12 +15,11 @@ struct MyMoneyTrackerApp: App {
 /// The phone and the inner display can turn. The Duo cover, and a window on
 /// another display, stay portrait — including when that screen is held vertically.
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         NotificationCenter.default.addObserver(forName: UIDevice.orientationDidChangeNotification, object: nil, queue: .main) { _ in
-            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            for scene in scenes {
-                for window in scene.windows { AppDelegate.enforcePortrait(window) }
+            for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+                for window in scene.windows { Self.enforcePortrait(window) }
             }
         }
         return true
@@ -40,8 +35,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         let role = scene.session.role
         if role == .windowExternalDisplay || role == .windowExternalDisplayNonInteractive { return true }
         if scene.screen != UIScreen.main { return true }
-        // Cover display is 466×678 pt. nativeBounds does not swap when the device turns,
-        // so a vertical hold still matches and the layout is not allowed to rotate.
         let scale = max(scene.screen.scale, 1)
         let native = scene.screen.nativeBounds
         let w = min(native.width, native.height) / scale
@@ -56,25 +49,77 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Sits in the hierarchy so a vertical turn on the cover is pushed back to portrait.
-struct OrientationAnchor: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> OrientationController { OrientationController() }
-    func updateUIViewController(_ controller: OrientationController, context: Context) {}
+struct RootView: View {
+    var body: some View {
+        WebShell(url: AppSite.home)
+            .ignoresSafeArea()
+            .background(Color(red: 0.965, green: 0.945, blue: 0.906))
+            .onAppear {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    guard LedgerStore.accessChoice() == nil, let vc = topController() else { return }
+                    ICloudPrompt.ask(from: vc) { allowed in
+                        guard allowed else { return }
+                        DispatchQueue.global(qos: .utility).async { LedgerStore.warmUp() }
+                        if FileManager.default.ubiquityIdentityToken == nil, let host = topController() {
+                            ICloudPrompt.askSettings(from: host)
+                        }
+                    }
+                }
+            }
+    }
 }
 
-final class OrientationController: UIViewController {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        AppDelegate.locksPortrait(view.window) ? .portrait : .allButUpsideDown
-    }
-    override var shouldAutorotate: Bool { !AppDelegate.locksPortrait(view.window) }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        AppDelegate.enforcePortrait(view.window)
-    }
-    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
-        super.viewWillTransition(to: size, with: coordinator)
-        coordinator.animate(alongsideTransition: nil) { _ in
-            AppDelegate.enforcePortrait(self.view.window)
+enum ICloudPrompt {
+    private static var presenting = false
+
+    static func ask(from vc: UIViewController, force: Bool = false, then: @escaping (Bool) -> Void) {
+        if !force, let choice = LedgerStore.accessChoice() {
+            then(choice == "allow")
+            return
         }
+        if presenting {
+            then(LedgerStore.cloudAllowed)
+            return
+        }
+        presenting = true
+        let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let alert = UIAlertController(
+            title: zh ? "「MoneyTracker」想取用 iCloud" : "“MoneyTracker” Would Like to Access iCloud",
+            message: zh ? "帳本會備份到 iCloud Drive，方便喺呢部 iPhone 還原。" : "Your ledger is backed up to iCloud Drive so it can be restored on this iPhone.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: zh ? "不允許" : "Don’t Allow", style: .cancel) { _ in
+            presenting = false
+            LedgerStore.setAccess(allowed: false)
+            then(false)
+        })
+        alert.addAction(UIAlertAction(title: zh ? "允許" : "Allow", style: .default) { _ in
+            presenting = false
+            LedgerStore.setAccess(allowed: true)
+            then(true)
+        })
+        vc.present(alert, animated: true)
     }
+
+    static func askSettings(from vc: UIViewController) {
+        let zh = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let alert = UIAlertController(
+            title: zh ? "需要登入 iCloud" : "Sign in to iCloud",
+            message: zh ? "請到「設定」登入 Apple ID，並打開 iCloud Drive。" : "Sign in with your Apple ID in Settings and turn on iCloud Drive.",
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: zh ? "取消" : "Cancel", style: .cancel))
+        alert.addAction(UIAlertAction(title: zh ? "開啟設定" : "Open Settings", style: .default) { _ in
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        })
+        vc.present(alert, animated: true)
+    }
+}
+
+func topController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let root = scenes.flatMap(\.windows).first { $0.isKeyWindow }?.rootViewController
+    var top = root
+    while let next = top?.presentedViewController { top = next }
+    return top
 }
