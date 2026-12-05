@@ -18,7 +18,8 @@ enum Records {
                 RecordField(key: "amount", zh: "金額", en: "Amount", number: true),
                 RecordField(key: "currency", zh: "貨幣", en: "Currency", number: false),
                 RecordField(key: "frequency", zh: "週期", en: "Frequency", number: false),
-                RecordField(key: "nextDate", zh: "下次日期", en: "Next date", number: false),
+                RecordField(key: "chargedDay", zh: "扣帳日", en: "Charged day", number: true),
+                RecordField(key: "nextDate", zh: "下次／錨點日期", en: "Next / anchor date", number: false),
             ]
         case "adhocBudgets":
             return [
@@ -178,7 +179,7 @@ struct RegularsBoard: View {
         VStack(alignment: .leading, spacing: 12) {
             Card {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(Copy.zh ? "本月定期" : "Regulars this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text(Copy.zh ? "本月固定收支" : "Regulars this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
                     Text((income - expense >= 0 ? "+" : "−") + Copy.money(abs(income - expense), "HKD"))
                         .font(.system(size: 28, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(income - expense >= 0 ? Ink.income : Ink.expense)
@@ -207,8 +208,8 @@ struct RegularsBoard: View {
             group(Copy.zh ? "支出" : "Expense", rows.filter { ($0["type"] as? String) != "income" && ($0["type"] as? String) != "transfer" })
             group(Copy.zh ? "轉帳" : "Transfer", rows.filter { ($0["type"] as? String) == "transfer" })
         }
-        .sheet(isPresented: $creating) { RecordEdit(storeKey: "recurring", rowId: nil) }
-        .sheet(item: $editing) { pick in RecordEdit(storeKey: "recurring", rowId: pick.id) }
+        .sheet(isPresented: $creating) { RegularComposerSheet(rowId: nil) }
+        .sheet(item: $editing) { pick in RegularComposerSheet(rowId: pick.id) }
     }
     private func group(_ title: String, _ rows: [[String: Any]]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -219,29 +220,77 @@ struct RegularsBoard: View {
                 }
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Hairline() }
-                    Button { editing = RowPick(id: string(row["id"])) } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(Copy.name(string(row["label"]), string(row["labelZh"]))).foregroundStyle(Ink.foreground)
-                                Text(string(row["nextDate"])).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                            }
-                            Spacer()
-                            Text(Copy.money(number(row["amount"]), string(row["currency"]).isEmpty ? "HKD" : string(row["currency"])))
-                                .fontWeight(.semibold).monospacedDigit()
+                    let today = TodayPage.dayKey(Date())
+                    let month = String(today.prefix(7))
+                    let dues = RegularsCalc.dueDatesInMonth(row, month: month)
+                    let rid = string(row["id"])
+                    let posted = !dues.isEmpty && dues.allSatisfy { iso in
+                        RegularsCalc.isSettled(row: row, month: month, iso: iso, txs: book.transactions) { tid in
+                            book.recurringId(for: tid)
                         }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 56)
                     }
-                    .buttonStyle(PressStyle())
+                    let due = dues.contains { $0 <= today } && !posted
+                    HStack(spacing: 0) {
+                        Button { editing = RowPick(id: rid) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(Copy.name(string(row["label"]), string(row["labelZh"]))).foregroundStyle(Ink.foreground)
+                                    HStack(spacing: 6) {
+                                        Text(string(row["nextDate"]).isEmpty ? dues.first ?? "" : string(row["nextDate"]))
+                                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                                        Text(posted ? (Copy.zh ? "已入帳" : "Posted") : (due ? (Copy.zh ? "到期未入" : "Due") : (Copy.zh ? "即將" : "Upcoming")))
+                                            .font(.system(size: 11, weight: .medium))
+                                            .foregroundStyle(posted ? Ink.income : (due ? Ink.watch : Ink.accent))
+                                    }
+                                }
+                                Spacer()
+                                Text(Copy.money(number(row["amount"]), string(row["currency"]).isEmpty ? "HKD" : string(row["currency"])))
+                                    .fontWeight(.semibold).monospacedDigit()
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 56)
+                        }
+                        .buttonStyle(PressStyle())
+                        if due {
+                            Button(Copy.zh ? "入帳" : "Post") { postRegular(row, dues: dues, today: today) }
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(Ink.accent)
+                                .padding(.horizontal, 12)
+                        }
+                    }
                 }
             }
         }
     }
+    private func postRegular(_ row: [String: Any], dues: [String], today: String) {
+        let month = String(today.prefix(7))
+        let when = dues.first { iso in
+            iso <= today && !RegularsCalc.isSettled(row: row, month: month, iso: iso, txs: book.transactions) { book.recurringId(for: $0) }
+        } ?? dues.first ?? today
+        let type = string(row["type"]).isEmpty ? "expense" : string(row["type"])
+        let account = string(row["accountId"]).isEmpty ? (book.accounts.first { !$0.hidden && $0.type != "miles" }?.id ?? "") : string(row["accountId"])
+        let ccy = string(row["currency"])
+        book.addTransaction(
+            type: type,
+            amount: number(row["amount"]),
+            accountId: account,
+            toAccountId: string(row["toAccountId"]),
+            categoryId: string(row["categoryId"]),
+            date: when,
+            note: Copy.name(string(row["label"]), string(row["labelZh"])),
+            planned: false,
+            currency: ccy.isEmpty ? nil : ccy,
+            recurringId: string(row["id"])
+        )
+    }
     private func sum(_ rows: [[String: Any]], _ type: String, _ month: String) -> Double {
-        rows.filter { ($0["type"] as? String) == type }.reduce(0) { total, row in
-            let next = string(row["nextDate"])
-            guard next.isEmpty || next.hasPrefix(month) else { return total }
-            return total + book.toHKD(number(row["amount"]), string(row["currency"]).isEmpty ? "HKD" : string(row["currency"]))
+        let parts = month.split(separator: "-").compactMap { Int($0) }
+        guard parts.count >= 2 else { return 0 }
+        return rows.filter { ($0["type"] as? String) == type }.reduce(0) { total, row in
+            let times = RegularsCalc.occurrenceCount(row, year: parts[0], month0: parts[1] - 1)
+            guard times > 0 else { return total }
+            let ccy = string(row["currency"]).isEmpty ? "HKD" : string(row["currency"])
+            return total + book.toHKD(number(row["amount"]), ccy) * Double(times)
         }
     }
     private func string(_ value: Any?) -> String {
@@ -259,23 +308,34 @@ struct RegularsBoard: View {
 struct AdhocBoard: View {
     @EnvironmentObject private var book: Book
     @State private var editing: RowPick? = nil
+    @State private var editLockMonth = TodayPage.monthKey(Date())
     @State private var creating = false
+    @State private var createLockMonth = TodayPage.monthKey(Date())
     var body: some View {
         let today = TodayPage.dayKey(Date())
         let month = String(today.prefix(7))
         let rows = book.rawRows("adhocBudgets")
         VStack(alignment: .leading, spacing: 12) {
             HStack {
+                Button(Copy.zh ? "之後新增" : "Add later") {
+                    createLockMonth = RegularsCalc.shiftMonth(month, by: 1)
+                    creating = true
+                }
+                .foregroundStyle(Ink.accent)
                 Spacer()
-                Button(Copy.zh ? "新增" : "Add") { creating = true }.foregroundStyle(Ink.accent).fontWeight(.semibold)
+                Button(Copy.zh ? "本月新增" : "Add this month") {
+                    createLockMonth = month
+                    creating = true
+                }
+                .foregroundStyle(Ink.accent).fontWeight(.semibold)
             }
             .padding(.horizontal, 20)
             bucket(Copy.zh ? "本月" : "This month", rows.filter { when($0).hasPrefix(month) && $0["paidOn"] == nil })
             bucket(Copy.zh ? "之後" : "Later", rows.filter { when($0) > month + "-31" && $0["paidOn"] == nil })
             bucket(Copy.zh ? "已處理" : "Done", rows.filter { $0["paidOn"] != nil || when($0) < month + "-01" })
         }
-        .sheet(isPresented: $creating) { RecordEdit(storeKey: "adhocBudgets", rowId: nil) }
-        .sheet(item: $editing) { pick in RecordEdit(storeKey: "adhocBudgets", rowId: pick.id) }
+        .sheet(isPresented: $creating) { AdhocComposerSheet(rowId: nil, lockMonth: createLockMonth) }
+        .sheet(item: $editing) { pick in AdhocComposerSheet(rowId: pick.id, lockMonth: editLockMonth) }
     }
     private func bucket(_ title: String, _ rows: [[String: Any]]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -285,7 +345,10 @@ struct AdhocBoard: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
                     if index > 0 { Hairline() }
                     VStack(alignment: .leading, spacing: 8) {
-                        Button { editing = RowPick(id: text(row["id"])) } label: {
+                        Button {
+                            editLockMonth = RawDict.adhocMonth(of: row)
+                            editing = RowPick(id: text(row["id"]))
+                        } label: {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(Copy.name(text(row["label"]), text(row["labelZh"]))).foregroundStyle(Ink.foreground)
@@ -297,9 +360,16 @@ struct AdhocBoard: View {
                         }
                         .buttonStyle(PressStyle())
                         if row["paidOn"] == nil {
-                            Button(Copy.zh ? "入帳" : "Post") { post(row) }
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Ink.accent)
+                            HStack(spacing: 16) {
+                                Button(Copy.zh ? "入帳" : "Post") { post(row) }
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Ink.accent)
+                                if when(row) > TodayPage.dayKey(Date()) {
+                                    Button(Copy.zh ? "願望清單" : "Wishlist") { toWishlist(row) }
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(Ink.accent)
+                                }
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -310,10 +380,26 @@ struct AdhocBoard: View {
     }
     private func post(_ row: [String: Any]) {
         let account = text(row["accountId"]).isEmpty ? (book.accounts.first { !$0.hidden && $0.type != "miles" }?.id ?? "") : text(row["accountId"])
-        book.addTransaction(type: "expense", amount: num(row["amount"]), accountId: account, toAccountId: "", categoryId: text(row["categoryId"]), date: when(row).count == 7 ? when(row) + "-01" : when(row), note: Copy.name(text(row["label"]), text(row["labelZh"])), tripId: text(row["tripId"]), adhoc: true)
+        let whenIso = when(row)
+        let date = whenIso.count == 7 ? whenIso + "-01" : whenIso
+        book.addTransaction(type: "expense", amount: num(row["amount"]), accountId: account, toAccountId: "", categoryId: text(row["categoryId"]), date: date, note: Copy.name(text(row["label"]), text(row["labelZh"])), tripId: text(row["tripId"]), adhoc: true, currency: text(row["currency"]).isEmpty ? nil : text(row["currency"]))
         var paid = row
         paid["paidOn"] = TodayPage.dayKey(Date())
         book.saveRow("adhocBudgets", paid)
+    }
+    private func toWishlist(_ row: [String: Any]) {
+        let id = text(row["id"])
+        guard !id.isEmpty else { return }
+        let wid = "w-" + String(Int(Date().timeIntervalSince1970 * 1000))
+        book.saveRow("wishlist", [
+            "id": wid,
+            "name": text(row["label"]),
+            "nameZh": text(row["labelZh"]),
+            "price": num(row["amount"]),
+            "currency": text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]),
+            "categoryId": text(row["categoryId"]),
+        ] as [String: Any])
+        book.deleteRow("adhocBudgets", id)
     }
     private func when(_ row: [String: Any]) -> String {
         let date = text(row["date"])
@@ -520,7 +606,12 @@ struct RecordEdit: View {
         case "type" where storeKey == "recurring":
             return [("expense", Copy.zh ? "支出" : "Expense"), ("income", Copy.zh ? "收入" : "Income"), ("transfer", Copy.zh ? "轉帳" : "Transfer")]
         case "frequency":
-            return [("monthly", Copy.zh ? "每月" : "Monthly"), ("yearly", Copy.zh ? "每年" : "Yearly"), ("weekly", Copy.zh ? "每週" : "Weekly")]
+            // New picks match live web: 每月 / 每季 / 每年. Keep weekly only when editing an existing weekly row.
+            var opts = [("monthly", Copy.zh ? "每月" : "Monthly"), ("quarterly", Copy.zh ? "每季" : "Quarterly"), ("yearly", Copy.zh ? "每年" : "Yearly")]
+            if (values["frequency"] ?? "") == "weekly" {
+                opts.insert(("weekly", Copy.zh ? "每週" : "Weekly"), at: 0)
+            }
+            return opts
         case "currency":
             return [("HKD", "HKD"), ("USD", "USD"), ("CNY", "CNY"), ("JPY", "JPY"), ("EUR", "EUR"), ("GBP", "GBP")]
         case "status":
@@ -585,6 +676,21 @@ struct RecordEdit: View {
             if row["accessRule"] == nil { row["accessRule"] = "age_based" }
             if row["contributionFrequency"] == nil { row["contributionFrequency"] = "monthly" }
             if row["withdrawalStrategy"] == nil { row["withdrawalStrategy"] = "do_not_use_in_projection" }
+        }
+        if storeKey == "recurring" {
+            let freq = string(row["frequency"]).isEmpty ? "monthly" : string(row["frequency"])
+            row["frequency"] = freq
+            let day = Int(PadMath.resolve(values["chargedDay"] ?? "1"))
+            let clamped = max(1, min(31, day == 0 ? RegularsCalc.chargedDay(of: row) : day))
+            row["chargedDay"] = clamped
+            let anchor: Int
+            if let next = row["nextDate"] as? String, next.count >= 7, let m = Int(next.dropFirst(5).prefix(2)) {
+                anchor = m - 1
+            } else {
+                anchor = max(0, (Int(TodayPage.monthKey(Date()).suffix(2)) ?? 1) - 1)
+            }
+            let today = TodayPage.dayKey(Date())
+            row["nextDate"] = RegularsCalc.nextDate(frequency: freq, chargedDay: clamped, anchorMonth0: anchor, today: today)
         }
         book.saveRow(storeKey, row)
         dismiss()

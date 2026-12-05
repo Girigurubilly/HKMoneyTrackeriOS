@@ -65,16 +65,16 @@
 			<string>Any</string>
 		</dict>
 	</dict>
-	<key>WKAppBoundDomains</key>
+	<key>CFBundleURLTypes</key>
 	<array>
-		<string>girigurubilly.github.io</string>
-		<string>accounts.google.com</string>
-		<string>www.googleapis.com</string>
-		<string>googleapis.com</string>
-		<string>oauth2.googleapis.com</string>
-		<string>www.google.com</string>
-		<string>ssl.gstatic.com</string>
-		<string>apis.google.com</string>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>hk.giriguru.mymoneytracker.add</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>mymoneytracker</string>
+			</array>
+		</dict>
 	</array>
 </dict>
 </plist>

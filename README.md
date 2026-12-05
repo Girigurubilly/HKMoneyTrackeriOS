@@ -13,3 +13,32 @@ iPhone / iPhone Duo 的 SwiftUI App，畫面唔再用網頁。
 1. 解壓，雙擊 `MyMoneyTracker.xcodeproj`。
 2. Signing 揀你的 Team，並打開 iCloud Documents，容器 `iCloud.hk.giriguru.mymoneytracker`。
 3. 目的地揀 iPhone 或 iPhone Duo，按 Run。
+
+
+## 網頁帳本 → App（唔開網頁）
+
+Safari／主畫面 PWA 同呢個 App **唔共用** IndexedDB。請喺網頁「更多 → 匯入／備份」匯出 JSON，再開 App **更多 → 匯入網頁 JSON 備份**。iCloud 只負責 App 之後同步。
+
+Shortcuts 可以用：
+
+`https://girigurubilly.github.io/MoneyTracker/?add=expense&amount=AMOUNT&merchant=MERCHANT&card=CARD`
+
+或 `mymoneytracker://add?add=expense&amount=…`（確認後先入帳）。唔會用 WKWebView 載入 GitHub。
+
+
+## 外觀、使用模式、保安
+
+更多 → 外觀：主題、字級、標準／長輩／兒童模式。  
+更多 → 保安：Face ID／裝置密碼鎖定 App（原生 LocalAuthentication，唔開網頁）。  
+持倉同價格報表用 SwiftUI，唔再係純 RecordBrowser。
+
+
+## 記一筆／一次性／固定收支
+
+輸入畫面跟網頁 Composer：先揀分類（費用／收入／轉帳／批量輸入），再係帳戶＋分類路徑＋金額、日期時間＋已付、底部 keypad。一次性同固定收支唔再用通用 RecordEdit。
+
+## Gap close (close-high-gaps)
+Native SwiftUI trip detail/hub, deeper cash flow & year-compare, yearly cell editor, retirement setup + year path. No WKWebView; Apple Pay / Octopus still out of scope.
+
+### Polish (later tip)
+TripPlanner native estimate/proposal/link handoff; projected-year uses YearlyProjectionCalc; deposits summary/promos/briefing; living mortgage stress + 12-mo path; holdings CSV import; recent-payee chips; mortgage splitWithId mates. AASA draft under `/workspace/moneytracker-aasa-notes` (not published).

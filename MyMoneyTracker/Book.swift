@@ -26,8 +26,18 @@ struct Cap: Identifiable, Hashable {
 }
 
 struct Trip: Identifiable, Hashable {
-    var id, name, nameZh, start, end: String
+    var id, name, nameZh, destination, start, end, status: String
     var cashBudget: Double
+    var cashSaved: Double
+    var milesTarget: Double
+    var milesSaved: Double
+    var monthlyCash: Double
+    var plannerId: String
+    var plannerTitle: String
+    /// Last TripPlanner estimate amount (HKD) and ISO timestamp; count of line items.
+    var plannerEstimateAmount: Double
+    var plannerEstimateAt: String
+    var plannerEstimateCount: Int
 }
 
 struct BagRow: Identifiable, Hashable {
@@ -53,21 +63,181 @@ final class Book: ObservableObject {
     private var budgetRaw: [String: [String: Any]] = [:]
     private let queue = DispatchQueue(label: "hk.giriguru.book")
 
+    /// Pending Shortcuts / Universal Link draft for the add sheet (confirm before save).
+    @Published var pendingAdd: AddDraft?
+    /// TripPlanner estimate / proposal / link handoff (native decode only).
+    @Published var pendingTripEstimate: TripEstimate?
+    @Published var pendingTripProposal: TripSpendProposal?
+    @Published var pendingTripLink: TripPlanLink?
+
+    struct AddDraft: Equatable {
+        var type: String = "expense"
+        var amount: String = ""
+        var note: String = ""
+        var accountId: String = ""
+        var currency: String = ""
+        var date: String = ""
+        var planned: Bool = false
+    }
+
     func bootstrap() {
-        queue.async {
-            if LedgerStore.localFileExists() {
-                self.publish(LedgerStore.load())
-                return
+        // Local + iCloud only. Web data comes from More → Import web JSON (no webview).
+        queue.async { self.publish(LedgerStore.load()) }
+    }
+
+    @discardableResult
+    func importWebJSONData(_ data: Data) -> String {
+        do {
+            let snap = try WebSnapshotIO.parse(data)
+            applySnapshot(snap)
+            writeSnapshot()
+            let result = LedgerStore.save(snapshot: snapshot, icloud: LedgerStore.cloudAllowed)
+            DispatchQueue.main.async {
+                self.icloudOn = result.icloud
+                self.status = Copy.zh
+                    ? "已匯入網頁備份。之後可用 iCloud 同步呢部 iPhone。"
+                    : "Imported the web backup. Use iCloud to sync this iPhone after this."
             }
-            BookMigrator.importWebBook { dump in
-                self.queue.async {
-                    if let dump, self.ingestDump(dump) {
-                        _ = LedgerStore.save(snapshot: self.snapshot, icloud: false)
-                    }
-                    self.publish(LedgerStore.load())
-                }
+            return "ok"
+        } catch WebSnapshotIOError.emptyLedger {
+            return Copy.zh ? "檔案冇帳戶同交易。" : "That file has no accounts or transactions."
+        } catch WebSnapshotIOError.notASnapshot, WebSnapshotIOError.invalidJSON {
+            return Copy.zh ? "讀唔到呢個 JSON 備份。" : "Could not read that JSON backup."
+        } catch {
+            return Copy.zh ? "匯入失敗。" : "Import failed."
+        }
+    }
+
+    func exportWebJSONData() throws -> Data {
+        writeSnapshot()
+        return try WebSnapshotIO.encode(snapshot)
+    }
+
+    func applyOpenURL(_ url: URL) {
+        if let trip = TripLinkParse.parseURL(url) {
+            pendingTripEstimate = trip.estimate
+            pendingTripProposal = trip.proposal
+            pendingTripLink = trip.link
+            return
+        }
+        applyAddLink(url)
+    }
+
+    func applyTripPaste(_ text: String) {
+        guard let trip = TripLinkParse.parsePasted(text) else { return }
+        pendingTripEstimate = trip.estimate
+        pendingTripProposal = trip.proposal
+        pendingTripLink = trip.link
+    }
+
+    func applyTripEstimate(_ estimate: TripEstimate, setBudget: Bool, tripId: String?) {
+        let sum = TripLinkParse.estimateInHKD(estimate) { self.toHKD($0, $1) }
+        let id = tripId ?? estimate.tripId
+        guard let idx = trips.firstIndex(where: { $0.id == id }) ?? trips.firstIndex(where: {
+            (!$0.plannerId.isEmpty && $0.plannerId == estimate.bookId) ||
+            Copy.name($0.name, $0.nameZh).localizedCaseInsensitiveContains(estimate.trip)
+        }) else { return }
+        var trip = trips[idx]
+        trip.plannerEstimateAmount = sum.total
+        trip.plannerEstimateAt = ISO8601DateFormatter().string(from: Date())
+        trip.plannerEstimateCount = estimate.count > 0 ? estimate.count : estimate.lines.count
+        if trip.plannerId.isEmpty, !estimate.bookId.isEmpty { trip.plannerId = estimate.bookId }
+        if trip.plannerTitle.isEmpty, !estimate.trip.isEmpty { trip.plannerTitle = estimate.trip }
+        if setBudget { trip.cashBudget = sum.total }
+        saveTrip(trip)
+        pendingTripEstimate = nil
+    }
+
+    func applyTripLink(_ link: TripPlanLink) {
+        if let idx = trips.firstIndex(where: { $0.id == link.tripId }) {
+            var trip = trips[idx]
+            trip.plannerId = link.bookId
+            if trip.plannerTitle.isEmpty { trip.plannerTitle = link.title }
+            saveTrip(trip)
+        } else if let idx = trips.firstIndex(where: { $0.plannerId == link.bookId }) {
+            var trip = trips[idx]
+            if trip.plannerTitle.isEmpty { trip.plannerTitle = link.title }
+            saveTrip(trip)
+        }
+        pendingTripLink = nil
+    }
+
+    func applyTripProposal(_ proposal: TripSpendProposal, tripId: String, accountId: String) {
+        let today = TodayPage.dayKey(Date())
+        for item in proposal.items {
+            let planned = item.date > today
+            addTransaction(
+                type: "expense",
+                amount: item.amount,
+                accountId: accountId,
+                toAccountId: "",
+                categoryId: "",
+                date: item.date,
+                note: item.label,
+                tripId: tripId,
+                adhoc: planned,
+                planned: planned,
+                currency: item.currency
+            )
+            if !item.key.isEmpty, let tx = transactions.first {
+                var raw = txnRaw[tx.id] ?? [:]
+                raw["plannerKey"] = item.key
+                txnRaw[tx.id] = raw
             }
         }
+        if !proposal.bookId.isEmpty, let idx = trips.firstIndex(where: { $0.id == tripId }) {
+            var trip = trips[idx]
+            if trip.plannerId.isEmpty { trip.plannerId = proposal.bookId }
+            if trip.plannerTitle.isEmpty { trip.plannerTitle = proposal.trip }
+            saveTrip(trip)
+        }
+        pendingTripProposal = nil
+        persist()
+    }
+
+    func recentPayees(limit: Int = 8) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for tx in transactions where !tx.planned {
+            let name = Copy.name(tx.payee, tx.payeeZh).trimmingCharacters(in: .whitespacesAndNewlines)
+            if name.isEmpty || seen.contains(name) { continue }
+            seen.insert(name)
+            out.append(name)
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
+    func applyAddLink(_ url: URL) {
+        var draft = AddLinkParse.parse(url: url)
+        if draft == nil {
+            // mymoneytracker://add?amount=… or mymoneytracker://expense?amount=…
+            var comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            var items = comps?.queryItems ?? []
+            if items.first(where: { $0.name.lowercased() == "add" }) == nil {
+                let host = (url.host ?? url.pathComponents.drop(while: { $0 == "/" }).first ?? "expense").lowercased()
+                let kind = host.contains("income") ? "income" : "expense"
+                items.insert(URLQueryItem(name: "add", value: kind), at: 0)
+                comps?.queryItems = items
+                if let rebuilt = comps?.url { draft = AddLinkParse.parse(url: rebuilt) }
+                else if let q = comps?.percentEncodedQuery { draft = AddLinkParse.parse(query: "?\(q)") }
+            }
+        }
+        guard let draft else { return }
+        let accounts = self.accounts.filter { !$0.hidden }.map {
+            (id: $0.id, name: $0.name, nameZh: $0.nameZh, type: $0.type, institution: "")
+        }
+        let matched = AddLinkParse.matchAccount(cardHint: draft.cardHint, accounts: accounts)
+        let payee = AddLinkParse.payee(draft: draft, accountMatched: matched != nil)
+        pendingAdd = AddDraft(
+            type: draft.type,
+            amount: draft.amountText,
+            note: payee,
+            accountId: matched ?? "",
+            currency: draft.currency ?? "",
+            date: draft.date ?? "",
+            planned: false
+        )
     }
 
     func reloadFromCloud() { queue.async { self.publish(LedgerStore.load()) } }
@@ -132,6 +302,10 @@ final class Book: ObservableObject {
         }
     }
 
+    func recurringId(for txnId: String) -> String {
+        str(txnRaw[txnId]?["recurringId"])
+    }
+
     func rawRows(_ key: String) -> [[String: Any]] {
         if key == "mortgage", let one = snapshot[key] as? [String: Any], !(snapshot[key] is [[String: Any]]) {
             return [one]
@@ -165,6 +339,21 @@ final class Book: ObservableObject {
         snapshot[key] = rawRows(key).filter { str($0["id"]) != id }
         if key == "trips" { reloadTrips() }
         persist()
+    }
+
+    func replaceRawRows(_ key: String, _ rows: [[String: Any]]) {
+        snapshot[key] = rows
+        if key == "trips" { reloadTrips() }
+        if key == "fxRates" { reloadRates() }
+        persist()
+    }
+
+    var budgetTargetMode: String {
+        get { str(snapshot["budgetTargetMode"], "all") }
+        set {
+            snapshot["budgetTargetMode"] = newValue
+            persist()
+        }
     }
 
     func updateAccount(_ id: String, name: String, balance: Double, include: Bool) {
@@ -234,9 +423,153 @@ final class Book: ObservableObject {
     }
 
     private func reloadTrips() {
-        trips = rawRows("trips").map { dict in
-            Trip(id: str(dict["id"]), name: str(dict["name"]), nameZh: str(dict["nameZh"]), start: str(dict["start"]), end: str(dict["end"]), cashBudget: num(dict["cashBudget"]))
+        trips = rawRows("trips").map { decodeTrip($0) }
+    }
+
+    private func decodeTrip(_ dict: [String: Any]) -> Trip {
+        let est = dict["plannerEstimate"] as? [String: Any] ?? [:]
+        return Trip(
+            id: str(dict["id"]),
+            name: str(dict["name"]),
+            nameZh: str(dict["nameZh"]),
+            destination: str(dict["destination"]),
+            start: str(dict["start"]),
+            end: str(dict["end"]),
+            status: str(dict["status"], "planning"),
+            cashBudget: num(dict["cashBudget"]),
+            cashSaved: num(dict["cashSaved"]),
+            milesTarget: num(dict["milesTarget"]),
+            milesSaved: num(dict["milesSaved"]),
+            monthlyCash: num(dict["monthlyCash"]),
+            plannerId: str(dict["plannerId"]),
+            plannerTitle: str(dict["plannerTitle"]),
+            plannerEstimateAmount: num(est["amount"], num(dict["plannerEstimateAmount"])),
+            plannerEstimateAt: str(est["at"], str(dict["plannerEstimateAt"])),
+            plannerEstimateCount: Int(num(est["count"], num(dict["plannerEstimateCount"])))
+        )
+    }
+
+    func encodeTrip(_ trip: Trip) -> [String: Any] {
+        var d: [String: Any] = [
+            "id": trip.id,
+            "name": trip.name,
+            "nameZh": trip.nameZh,
+            "destination": trip.destination,
+            "start": trip.start,
+            "end": trip.end,
+            "status": trip.status,
+            "cashBudget": trip.cashBudget,
+            "cashSaved": trip.cashSaved,
+            "milesTarget": trip.milesTarget,
+            "milesSaved": trip.milesSaved,
+            "monthlyCash": trip.monthlyCash,
+        ]
+        if !trip.plannerId.isEmpty { d["plannerId"] = trip.plannerId }
+        if !trip.plannerTitle.isEmpty { d["plannerTitle"] = trip.plannerTitle }
+        if trip.plannerEstimateAmount > 0 || !trip.plannerEstimateAt.isEmpty {
+            d["plannerEstimate"] = [
+                "amount": trip.plannerEstimateAmount,
+                "at": trip.plannerEstimateAt,
+                "count": trip.plannerEstimateCount,
+            ]
         }
+        return d
+    }
+
+    func saveTrip(_ trip: Trip) {
+        saveRow("trips", encodeTrip(trip))
+    }
+
+    func deleteTrip(_ id: String) {
+        deleteRow("trips", id)
+        // Unlink txs that pointed at this trip.
+        for tx in transactions where tripId(of: tx.id) == id {
+            linkTrip(tx.id, "")
+        }
+    }
+
+    var annualTravelBudget: Double {
+        get { num(snapshot["annualTravelBudget"]) }
+        set {
+            snapshot["annualTravelBudget"] = newValue
+            persist()
+        }
+    }
+
+    func setYearlyCell(year: Int, month0: Int, field: String, value: Double) {
+        let id = YearlyProjectionCalc.yearMonthKey(year, month0)
+        var plans = rawRows("yearlyPlans")
+        if let idx = plans.firstIndex(where: { str($0["id"]) == id }) {
+            plans[idx][field] = value
+        } else {
+            var row: [String: Any] = ["id": id, "salary": 0, "other": 0, "expense": 0]
+            row[field] = value
+            plans.append(row)
+        }
+        snapshot["yearlyPlans"] = plans
+        persist()
+    }
+
+    func tripMoneySplit(for tripId: String) -> TripMoneySplit {
+        let linked = transactions.filter { self.tripId(of: $0.id) == tripId && $0.type == "expense" }.map {
+            (amount: $0.amount, currency: $0.currency, planned: $0.planned)
+        }
+        let adhoc = rawRows("adhocBudgets").compactMap { row -> (Double, String)? in
+            guard str(row["tripId"]) == tripId, row["paidOn"] == nil else { return nil }
+            return (num(row["amount"]), str(row["currency"], "HKD"))
+        }
+        return TripsCalc.moneySplit(linked: linked, adhocScheduled: adhoc) { self.toHKD($0, $1) }
+    }
+
+    func tripDaySpent(tripId: String, day: String) -> Double {
+        transactions.filter {
+            self.tripId(of: $0.id) == tripId && $0.type == "expense" && !$0.planned && $0.date == day
+        }.reduce(0) { $0 + abs(toHKD($1.amount, $1.currency)) }
+    }
+
+    func travelCategoryIds() -> Set<String> {
+        let parents = categories.filter {
+            let n = ($0.name + " " + $0.nameZh).lowercased()
+            return n.contains("旅") || n.contains("travel") || n.contains("trip") || $0.id.contains("travel")
+        }
+        var ids = Set(parents.map(\.id))
+        for c in categories where ids.contains(c.parentId) { ids.insert(c.id) }
+        return ids
+    }
+
+    func lifePlanInputs() -> LifePlanInputs? {
+        let investable = accounts.reduce(0.0) { sum, a in
+            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
+            if a.group == "housing" || a.type == "property" { return sum }
+            return sum + toHKD(a.balance, a.currency)
+        }
+        let month = TodayPage.monthKey(Date())
+        return LifePlanCalc.parseLifePlan(
+            from: snapshot,
+            investableNow: investable,
+            monthlyIncome: income(in: month),
+            monthlySpend: spent(in: month)
+        )
+    }
+
+    func saveLifePlan(_ inputs: LifePlanInputs, birthday: String = "") {
+        var personal: [String: Any] = [
+            "retireAge": inputs.plannedRetireAge,
+            "planEndAge": inputs.planEndAge,
+            "currentAge": inputs.currentAge,
+        ]
+        if !birthday.isEmpty { personal["birthday"] = birthday }
+        let row: [String: Any] = [
+            "personal": personal,
+            "spend": ["monthlyLifestyle": inputs.monthlyLifestyle, "coreMonthly": inputs.monthlyLifestyle],
+            "returns": [
+                "preRetireReturn": inputs.preReturn,
+                "postRetireReturn": inputs.postReturn,
+                "inflation": inputs.inflation,
+            ],
+        ]
+        snapshot["lifePlan"] = [row]
+        persist()
     }
 
     private func reloadRates() {
@@ -329,18 +662,132 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false) {
+    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil, recurringId: String = "") {
         let id = UUID().uuidString
-        let ccy = accounts.first { $0.id == accountId }?.currency ?? "HKD"
+        let ccy = currency ?? accounts.first { $0.id == accountId }?.currency ?? "HKD"
         let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
-        let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: label, payeeZh: label, note: note, amount: amount, planned: false)
+        let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: label, payeeZh: label, note: note, amount: amount, planned: planned)
         transactions.insert(tx, at: 0)
         var raw: [String: Any] = ["createdAt": ISO8601DateFormatter().string(from: Date())]
         if !tripId.isEmpty { raw["tripId"] = tripId }
         if adhoc { raw["adhoc"] = true }
+        if planned { raw["planned"] = true }
+        if !recurringId.isEmpty { raw["recurringId"] = recurringId }
+        if type == "miles" { raw["milesType"] = "earn" }
         txnRaw[id] = raw
-        apply(tx, sign: 1)
+        if !planned { apply(tx, sign: 1) }
         persist()
+    }
+
+    /// Mortgage principal + interest as two posted rows (web split behaviour).
+    func addMortgageSplit(principal: Double, interest: Double, accountId: String, toAccountId: String, date: String, note: String, principalCategoryId: String, interestCategoryId: String) {
+        let mate = UUID().uuidString
+        var principalId = ""
+        var interestId = ""
+        if principal > 0 {
+            let before = Set(transactions.map(\.id))
+            addTransaction(type: "transfer", amount: principal, accountId: accountId, toAccountId: toAccountId, categoryId: principalCategoryId, date: date, note: note.isEmpty ? (Copy.zh ? "本金" : "Principal") : note)
+            principalId = transactions.map(\.id).first { !before.contains($0) } ?? ""
+        }
+        if interest > 0 {
+            let before = Set(transactions.map(\.id))
+            addTransaction(type: "expense", amount: interest, accountId: accountId, toAccountId: "", categoryId: interestCategoryId, date: date, note: note.isEmpty ? (Copy.zh ? "利息" : "Interest") : note)
+            interestId = transactions.map(\.id).first { !before.contains($0) } ?? ""
+        }
+        if !principalId.isEmpty, !interestId.isEmpty {
+            var pRaw = txnRaw[principalId] ?? [:]
+            var iRaw = txnRaw[interestId] ?? [:]
+            pRaw["splitWithId"] = interestId
+            iRaw["splitWithId"] = principalId
+            pRaw["splitMate"] = mate
+            iRaw["splitMate"] = mate
+            txnRaw[principalId] = pRaw
+            txnRaw[interestId] = iRaw
+            persist()
+        }
+    }
+
+    func applyYearlyDefaults(year: Int, salary: Double, expense: Double) {
+        var plans = rawRows("yearlyPlans").map { dict -> YearlyPlanRow in
+            YearlyPlanRow(id: str(dict["id"]), salary: num(dict["salary"]), other: num(dict["other"]), expense: num(dict["expense"]))
+        }
+        plans = YearlyProjectionCalc.applyDefaults(plans: plans, year: year, salary: salary, expense: expense)
+        snapshot["yearlyPlans"] = plans.map { ["id": $0.id, "salary": $0.salary, "other": $0.other, "expense": $0.expense] as [String: Any] }
+        persist()
+    }
+
+    func yearlyProjection(year: Int, today: String) -> YearlyProjectionResult {
+        let currentYear = Int(TodayPage.dayKey(Date()).prefix(4)) ?? year
+        let month0Now: Int
+        if year > currentYear {
+            month0Now = -1
+        } else if year < currentYear {
+            month0Now = 11
+        } else {
+            month0Now = max(0, (Int(today.dropFirst(5).prefix(2)) ?? 1) - 1)
+        }
+        let asOfDay = year == currentYear ? today : (year > currentYear ? "" : "\(year)-12-31")
+        let plans = rawRows("yearlyPlans").map {
+            YearlyPlanRow(id: str($0["id"]), salary: num($0["salary"]), other: num($0["other"]), expense: num($0["expense"]))
+        }
+        let cats = categories.map { (id: $0.id, name: $0.name, nameZh: $0.nameZh) }
+        let posted = transactions.map {
+            (date: $0.date, type: $0.type, amount: $0.amount, currency: $0.currency, planned: $0.planned, categoryId: $0.categoryId, payee: $0.payee)
+        }
+        let plannedIncome = transactions.filter { $0.planned && $0.type == "income" }.map {
+            (date: $0.date, amount: $0.amount, currency: $0.currency, categoryId: $0.categoryId, payee: $0.payee, recurringId: str(txnRaw[$0.id]?["recurringId"]))
+        }
+        let plannedExpense = transactions.filter { $0.planned && $0.type == "expense" }.map {
+            (date: $0.date, amount: $0.amount, currency: $0.currency, recurringId: str(txnRaw[$0.id]?["recurringId"]))
+        }
+        let adhoc = rawRows("adhocBudgets").map {
+            (month: str($0["month"]), amount: num($0["amount"]), spent: num($0["spent"]))
+        }
+        return YearlyProjectionCalc.project(
+            plans: plans,
+            deposits: rawRows("deposits"),
+            year: year,
+            month0Now: month0Now,
+            today: asOfDay,
+            currentMonthCap: monthCap,
+            recurring: rawRows("recurring"),
+            posted: posted,
+            plannedIncome: plannedIncome,
+            plannedExpenseTxs: plannedExpense,
+            adhoc: adhoc,
+            categories: cats,
+            toHKD: { amt, ccy in self.toHKD(amt, ccy) }
+        )
+    }
+
+    func earliestRetire() -> EarliestRetire {
+        let investable = accounts.reduce(0.0) { sum, a in
+            guard a.includeInNetWorth, a.currency != "MILES" else { return sum }
+            // Self-occupied property stays out of spendable by default (exclude property group).
+            if a.group == "housing" || a.type == "property" { return sum }
+            return sum + toHKD(a.balance, a.currency)
+        }
+        let month = TodayPage.monthKey(Date())
+        let income = income(in: month)
+        let spend = spent(in: month)
+        let inputs = LifePlanCalc.parseLifePlan(
+            from: snapshot,
+            investableNow: investable,
+            monthlyIncome: income,
+            monthlySpend: spend
+        ) ?? LifePlanInputs(
+            currentAge: 40,
+            plannedRetireAge: 65,
+            planEndAge: 95,
+            investableNow: investable,
+            monthlyLifestyle: spend > 0 ? spend : 0,
+            monthlyIncomeNow: income,
+            monthlySpendNow: spend,
+            preReturn: 0.05,
+            postReturn: 0.03,
+            inflation: 0.02
+        )
+        return LifePlanCalc.earliestSustainableRetireAge(inputs)
     }
 
     func deleteTransaction(_ id: String) {
@@ -358,7 +805,7 @@ final class Book: ObservableObject {
             accounts[i].balance += delta
         }
         if tx.type == "expense" { bump(tx.accountId, -amt) }
-        else if tx.type == "income" { bump(tx.accountId, amt) }
+        else if tx.type == "income" || tx.type == "miles" { bump(tx.accountId, amt) }
         else if tx.type == "transfer" {
             bump(tx.accountId, -amt)
             if !tx.toAccountId.isEmpty {
@@ -436,9 +883,7 @@ final class Book: ObservableObject {
             budgetRaw[id] = dict
             return Cap(id: id, label: str(dict["label"]), labelZh: str(dict["labelZh"]), categoryId: str(dict["categoryId"]), monthly: num(dict["monthly"]), sortOrder: Int(num(dict["sortOrder"], 1_000_000)))
         }
-        let tripRows = (obj["trips"] as? [[String: Any]] ?? []).map { dict in
-            Trip(id: str(dict["id"]), name: str(dict["name"]), nameZh: str(dict["nameZh"]), start: str(dict["start"]), end: str(dict["end"]), cashBudget: num(dict["cashBudget"]))
-        }
+        let tripRows = (obj["trips"] as? [[String: Any]] ?? []).map { decodeTrip($0) }
         var fx: [String: Double] = [:]
         for row in obj["fxRates"] as? [[String: Any]] ?? [] {
             let c = str(row["currency"])
@@ -484,6 +929,7 @@ final class Book: ObservableObject {
             d["monthly"] = b.monthly; d["sortOrder"] = b.sortOrder
             return d
         }
+        snapshot["trips"] = trips.map { encodeTrip($0) }
     }
 
     private static func message(_ result: LedgerStore.Result) -> String {

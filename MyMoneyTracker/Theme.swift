@@ -1,18 +1,19 @@
 import SwiftUI
 
 enum Ink {
-    static let background = Color(red: 0.949, green: 0.949, blue: 0.969)
-    static let elevated = Color.white
-    static let foreground = Color(red: 0.110, green: 0.110, blue: 0.118)
-    static let muted = Color(red: 0.557, green: 0.557, blue: 0.576)
-    static let faint = Color(red: 0.682, green: 0.682, blue: 0.698)
-    static let line = Color(red: 0.898, green: 0.898, blue: 0.918)
-    static let accent = Color(red: 0.000, green: 0.478, blue: 1.000)
-    static let accentSoft = Color(red: 0.910, green: 0.945, blue: 1.000)
-    static let income = Color(red: 0.141, green: 0.541, blue: 0.239)
-    static let expense = Color(red: 0.843, green: 0.000, blue: 0.082)
-    static let watch = Color(red: 0.788, green: 0.204, blue: 0.000)
-    static let ring = Color(red: 0.898, green: 0.898, blue: 0.918)
+    private static var c: ThemeColors { AppSettings.shared.theme.colors }
+    static var background: Color { c.background }
+    static var elevated: Color { c.elevated }
+    static var foreground: Color { c.foreground }
+    static var muted: Color { c.muted }
+    static var faint: Color { c.muted.opacity(0.85) }
+    static var line: Color { c.line }
+    static var accent: Color { c.accent }
+    static var accentSoft: Color { c.accent.opacity(0.14) }
+    static var income: Color { c.income }
+    static var expense: Color { c.expense }
+    static var watch: Color { Color(red: 0.788, green: 0.204, blue: 0.000) }
+    static var ring: Color { c.line }
     static let chart: [Color] = [
         Color(red: 0.188, green: 0.820, blue: 0.345),
         Color(red: 0.392, green: 0.824, blue: 1.000),
@@ -76,6 +77,33 @@ enum Copy {
         default: return "cash"
         }
     }
+
+    // Shared bilingual labels for medium-gap screens
+    static var appearance: String { zh ? "外觀" : "Appearance" }
+    static var appearanceHint: String { zh ? "主題、字級、桌布同導覽圖示會套用成個 App。" : "Theme, type size, wallpaper and nav icons apply across the app." }
+    static var accessMode: String { zh ? "使用模式" : "Access mode" }
+    static var accessHint: String { zh ? "長輩模式放大字級與按鈕。兒童可記帳、管理常用帳戶，同用簡單預算。" : "Elderly mode uses larger text. Kids can add transactions, manage everyday accounts, and use a simple budget." }
+    static var security: String { zh ? "保安" : "Security" }
+    static var securityHint: String { zh ? "用 Face ID／裝置密碼鎖定 App。帳本仍然只存在你部機同 iCloud，唔會上傳到伺服器。" : "Lock the app with Face ID or your device passcode. The ledger stays on-device and in your iCloud — nothing is uploaded to a server." }
+    static var appLock: String { zh ? "App 鎖定" : "App lock" }
+    static var unlock: String { zh ? "解鎖" : "Unlock" }
+    static var holdings: String { zh ? "持倉" : "Holdings" }
+    static var prices: String { zh ? "價格" : "Prices" }
+    static var marketValue: String { zh ? "市值" : "Market value" }
+    static var unrealized: String { zh ? "未實現盈虧" : "Unrealized P/L" }
+    static var lastPrice: String { zh ? "現價" : "Last price" }
+    static var qty: String { zh ? "數量" : "Qty" }
+    static var noHoldings: String { zh ? "未有持倉。可喺呢度新增，或由網頁 JSON 匯入。" : "No holdings yet. Add some here, or import a web JSON backup." }
+    static var fontSize: String { zh ? "字級" : "Text size" }
+    static var theme: String { zh ? "主題" : "Theme" }
+    static var setupPrefs: String { zh ? "偏好" : "Preferences" }
+    static var targetMode: String { zh ? "預算目標" : "Budget target" }
+    static var targetAll: String { zh ? "全部開支" : "All spending" }
+    static var targetRegular: String { zh ? "固定為主" : "Regulars-first" }
+    static var leftOfCap: String { zh ? "尚餘" : "Left" }
+    static var overCap: String { zh ? "超出" : "Over" }
+    static var ofCap: String { zh ? "佔上限" : "of cap" }
+
 }
 
 enum PadMath {
