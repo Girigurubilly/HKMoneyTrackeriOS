@@ -1,5 +1,35 @@
 import SwiftUI
 
+/// Coerce JSON-imported values (NSNumber ids/amounts) the same way boards do.
+enum RawDict {
+    static func text(_ value: Any?, _ fallback: String = "") -> String {
+        if let s = value as? String { return s }
+        if let n = value as? NSNumber { return n.stringValue }
+        return fallback
+    }
+    static func number(_ value: Any?) -> Double {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s.replacingOccurrences(of: ",", with: "")) ?? 0 }
+        return 0
+    }
+    static func bool(_ value: Any?) -> Bool {
+        if let b = value as? Bool { return b }
+        if let n = value as? NSNumber { return n.boolValue }
+        if let s = value as? String { return s == "true" || s == "1" }
+        return false
+    }
+    static func matchId(_ row: [String: Any], _ id: String) -> Bool {
+        text(row["id"]) == id
+    }
+    static func adhocMonth(of row: [String: Any]) -> String {
+        let date = text(row["date"])
+        if date.count >= 7 { return String(date.prefix(7)) }
+        let month = text(row["month"])
+        if month.count >= 7 { return String(month.prefix(7)) }
+        return TodayPage.monthKey(Date())
+    }
+}
+
 // MARK: - One-off (Adhoc) composer — matches web AdhocEditorBody
 
 struct AdhocComposerSheet: View {
@@ -93,6 +123,17 @@ struct AdhocComposerSheet: View {
                     .padding(.bottom, 8)
 
                 if !isNew {
+                    let paid = !RawDict.text(existing?["paidOn"]).isEmpty
+                    if !paid && day > today {
+                        Button {
+                            moveToWishlist()
+                        } label: {
+                            Text(Copy.zh ? "移去願望清單" : "Move to wishlist")
+                                .foregroundStyle(Ink.accent)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(16)
+                        }
+                    }
                     Button(role: .destructive) {
                         if let id = rowId { book.deleteRow("adhocBudgets", id) }
                         dismiss()
@@ -190,22 +231,33 @@ struct AdhocComposerSheet: View {
         }
     }
 
+    private var effectiveMonth: String {
+        if let existing {
+            return RawDict.adhocMonth(of: existing)
+        }
+        return lockMonth
+    }
+
     private func seed() {
-        if let id = rowId, let row = book.rawRows("adhocBudgets").first(where: { ($0["id"] as? String) == id }) {
+        if let id = rowId, let row = book.rawRows("adhocBudgets").first(where: { RawDict.matchId($0, id) }) {
             existing = row
-            name = (row["label"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-                ?? (row["labelZh"] as? String)
-                ?? (row["name"] as? String)
-                ?? ""
-            if let n = row["amount"] as? Double { amount = String(format: "%g", n) }
-            else if let s = row["amount"] as? String { amount = s }
-            currency = (row["currency"] as? String) ?? "HKD"
-            day = (row["date"] as? String) ?? defaultDate()
-            time = (row["time"] as? String) ?? clockNow()
-            categoryId = (row["categoryId"] as? String) ?? ""
-            accountId = (row["accountId"] as? String) ?? ""
-            tripId = (row["tripId"] as? String) ?? ""
+            let label = RawDict.text(row["label"])
+            let labelZh = RawDict.text(row["labelZh"])
+            let nm = RawDict.text(row["name"])
+            name = label.isEmpty ? (labelZh.isEmpty ? nm : labelZh) : label
+            let amt = RawDict.number(row["amount"])
+            amount = amt == 0 ? "" : String(format: "%g", amt)
+            let ccy = RawDict.text(row["currency"], "HKD")
+            currency = ccy.isEmpty ? "HKD" : ccy
+            let date = RawDict.text(row["date"])
+            day = date.count >= 10 ? String(date.prefix(10)) : defaultDate()
+            let tm = RawDict.text(row["time"])
+            time = tm.isEmpty ? clockNow() : tm
+            categoryId = RawDict.text(row["categoryId"])
+            accountId = RawDict.text(row["accountId"])
+            tripId = RawDict.text(row["tripId"])
         } else {
+            existing = nil
             day = defaultDate()
             time = clockNow()
         }
@@ -219,16 +271,16 @@ struct AdhocComposerSheet: View {
     }
 
     private func defaultDate() -> String {
-        if today.hasPrefix(lockMonth) {
-            // Prefer tomorrow within month, else today
+        let month = effectiveMonth
+        if today.hasPrefix(month) {
             let cal = Calendar.current
             if let d = cal.date(byAdding: .day, value: 1, to: Date()) {
                 let iso = TodayPage.dayKey(d)
-                if iso.hasPrefix(lockMonth) { return iso }
+                if iso.hasPrefix(month) { return iso }
             }
             return today
         }
-        return "\(lockMonth)-28"
+        return month + "-28"
     }
 
     private func save() {
@@ -237,22 +289,28 @@ struct AdhocComposerSheet: View {
         guard !n.isEmpty else { return }
         guard amt > 0 else { return }
         guard !accountId.isEmpty else { return }
+        let month = effectiveMonth
         var iso = day
-        if !iso.hasPrefix(lockMonth) { iso = "\(lockMonth)-28" }
-        let id = rowId ?? "a-\(Int(Date().timeIntervalSince1970 * 1000))"
-        var row: [String: Any] = [
-            "id": id,
-            "label": n,
-            "labelZh": n,
-            "amount": amt,
-            "currency": currency,
-            "month": lockMonth,
-            "date": iso,
-            "time": time,
-            "accountId": accountId,
-        ]
-        if !categoryId.isEmpty { row["categoryId"] = categoryId }
-        if !tripId.isEmpty { row["tripId"] = tripId }
+        if iso.count < 10 {
+            iso = month + "-28"
+        } else if isNew && !iso.hasPrefix(month) {
+            iso = month + "-28"
+        }
+        let id = rowId ?? ("a-" + String(Int(Date().timeIntervalSince1970 * 1000)))
+        var row: [String: Any] = existing ?? [:]
+        row["id"] = id
+        row["label"] = n
+        row["labelZh"] = n
+        row["amount"] = amt
+        row["currency"] = currency
+        row["month"] = String(iso.prefix(7))
+        row["date"] = iso
+        row["time"] = time
+        row["accountId"] = accountId
+        if categoryId.isEmpty { row.removeValue(forKey: "categoryId") }
+        else { row["categoryId"] = categoryId }
+        if tripId.isEmpty { row.removeValue(forKey: "tripId") }
+        else { row["tripId"] = tripId }
         book.saveRow("adhocBudgets", row)
         if isNew, postNow, iso == today {
             book.addTransaction(
@@ -268,9 +326,31 @@ struct AdhocComposerSheet: View {
                 planned: false,
                 currency: currency
             )
+            row["paidOn"] = today
+            book.saveRow("adhocBudgets", row)
         }
         dismiss()
     }
+
+    private func moveToWishlist() {
+        guard let id = rowId else { return }
+        let row = existing ?? book.rawRows("adhocBudgets").first(where: { RawDict.matchId($0, id) })
+        guard let row else { return }
+        let wid = "w-" + String(Int(Date().timeIntervalSince1970 * 1000))
+        let label = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let amt = PadMath.resolve(amount)
+        book.saveRow("wishlist", [
+            "id": wid,
+            "name": label.isEmpty ? RawDict.text(row["label"]) : label,
+            "nameZh": label.isEmpty ? RawDict.text(row["labelZh"]) : label,
+            "price": amt > 0 ? amt : RawDict.number(row["amount"]),
+            "currency": currency.isEmpty ? RawDict.text(row["currency"], "HKD") : currency,
+            "categoryId": categoryId.isEmpty ? RawDict.text(row["categoryId"]) : categoryId,
+        ] as [String: Any])
+        book.deleteRow("adhocBudgets", id)
+        dismiss()
+    }
+
 }
 
 // MARK: - Regular composer — matches web RegularEditorBody
@@ -304,6 +384,7 @@ struct RegularComposerSheet: View {
     @State private var pickCurrency = false
     @State private var amountField = "amount" // amount | dest | principal | interest
     @State private var existingWeekly = false
+    @State private var existingRow: [String: Any]? = nil
 
     private var isNew: Bool { rowId == nil }
 
@@ -508,24 +589,32 @@ struct RegularComposerSheet: View {
     private func seed() {
         let today = TodayPage.dayKey(Date())
         anchorMonth = String(Int(today.dropFirst(5).prefix(2)) ?? 1)
-        if let id = rowId, let row = book.rawRows("recurring").first(where: { ($0["id"] as? String) == id }) {
-            kind = (row["type"] as? String) ?? "expense"
-            name = (row["label"] as? String) ?? (row["labelZh"] as? String) ?? ""
-            if let n = row["amount"] as? Double { amount = String(format: "%g", n) }
-            else if let s = row["amount"] as? String { amount = s }
-            currency = (row["currency"] as? String) ?? "HKD"
-            frequency = (row["frequency"] as? String) ?? "monthly"
+        if let id = rowId, let row = book.rawRows("recurring").first(where: { RawDict.matchId($0, id) }) {
+            existingRow = row
+            kind = RawDict.text(row["type"], "expense")
+            let label = RawDict.text(row["label"])
+            let labelZh = RawDict.text(row["labelZh"])
+            name = label.isEmpty ? labelZh : label
+            let amt = RawDict.number(row["amount"])
+            amount = amt == 0 ? "" : String(format: "%g", amt)
+            let ccy = RawDict.text(row["currency"], "HKD")
+            currency = ccy.isEmpty ? "HKD" : ccy
+            frequency = RawDict.text(row["frequency"], "monthly")
             existingWeekly = frequency == "weekly"
-            if let d = row["chargedDay"] as? Int { chargedDay = "\(d)" }
-            else if let d = row["chargedDay"] as? String { chargedDay = d }
-            accountId = (row["accountId"] as? String) ?? ""
-            toAccountId = (row["toAccountId"] as? String) ?? ""
-            categoryId = (row["categoryId"] as? String) ?? ""
-            living = (row["living"] as? Bool) ?? false
-            if let next = row["nextDate"] as? String, next.count >= 7 {
+            chargedDay = String(RegularsCalc.chargedDay(of: row))
+            accountId = RawDict.text(row["accountId"])
+            toAccountId = RawDict.text(row["toAccountId"])
+            categoryId = RawDict.text(row["categoryId"])
+            living = RawDict.bool(row["living"]) || RawDict.bool(row["housing"])
+            doSplit = RawDict.bool(row["housing"]) || !RawDict.text(row["splitWithId"]).isEmpty
+            let next = RawDict.text(row["nextDate"])
+            if next.count >= 7 {
                 anchorMonth = String(Int(next.dropFirst(5).prefix(2)) ?? 1)
             }
-            if let dest = row["destAmount"] as? Double { destAmount = String(format: "%g", dest) }
+            let dest = RawDict.number(row["destAmount"])
+            if dest > 0 { destAmount = String(format: "%g", dest) }
+        } else {
+            existingRow = nil
         }
         if accountId.isEmpty {
             accountId = moneyAccounts(book).first?.id ?? ""
@@ -545,36 +634,36 @@ struct RegularComposerSheet: View {
         let freq = frequency
         let anchor = max(0, min(11, (Int(anchorMonth) ?? 1) - 1))
         let next = RegularsCalc.nextDate(frequency: freq, chargedDay: dayNum, anchorMonth0: anchor, today: TodayPage.dayKey(Date()))
-        let id = rowId ?? "r-\(Int(Date().timeIntervalSince1970 * 1000))"
-        var row: [String: Any] = [
-            "id": id,
-            "type": kind == "miles" ? "expense" : kind,
-            "label": n,
-            "labelZh": n,
-            "amount": amt,
-            "currency": currency,
-            "accountId": accountId,
-            "frequency": freq,
-            "nextDate": next,
-            "chargedDay": dayNum,
-            "living": living,
-        ]
-        if !categoryId.isEmpty { row["categoryId"] = categoryId }
+        let id = rowId ?? ("r-" + String(Int(Date().timeIntervalSince1970 * 1000)))
+        var row: [String: Any] = existingRow ?? [:]
+        row["id"] = id
+        row["type"] = kind == "miles" ? "expense" : kind
+        row["label"] = n
+        row["labelZh"] = n
+        row["amount"] = amt
+        row["currency"] = currency
+        row["accountId"] = accountId
+        row["frequency"] = freq
+        row["nextDate"] = next
+        row["chargedDay"] = dayNum
+        row["living"] = living
+        if categoryId.isEmpty { row.removeValue(forKey: "categoryId") }
+        else { row["categoryId"] = categoryId }
         if kind == "transfer" || doSplit {
             row["toAccountId"] = toAccountId
             let dest = PadMath.resolve(destAmount)
             if dest > 0 { row["destAmount"] = dest }
         }
         if doSplit {
-            // Store principal as transfer amount hint in note fields for now; keep total amount as sum when both set
-            let p = PadMath.resolve(principal)
-            let i = PadMath.resolve(interest)
-            if p > 0, i > 0 { row["amount"] = p + i }
+            let pAmt = PadMath.resolve(principal)
+            let iAmt = PadMath.resolve(interest)
+            if pAmt > 0, iAmt > 0 { row["amount"] = pAmt + iAmt }
             row["housing"] = true
         }
         book.saveRow("recurring", row)
         dismiss()
     }
+
 }
 
 // MARK: - Bulk entry (native multi-line; not Apple Pay / screenshots)

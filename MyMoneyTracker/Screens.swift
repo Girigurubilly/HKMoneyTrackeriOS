@@ -1086,6 +1086,11 @@ struct BudgetPage: View {
     @State private var addingBudget = false
     @State private var showBreakdown = false
     @State private var newRecord: RowPick? = nil
+    @State private var editAdhoc: RowPick? = nil
+    @State private var editAdhocMonth = TodayPage.monthKey(Date())
+    @State private var editRegular: RowPick? = nil
+    @State private var showAdhocBoard = false
+    @State private var showRegularsBoard = false
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
     private var unusedExpenseCategories: [Cat] {
@@ -1191,8 +1196,15 @@ struct BudgetPage: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .padding(.horizontal, 16)
                 .padding(.top, 16)
-                sectionHead(Copy.zh ? "本月一次性" : "One-off this month") { newRecord = RowPick(id: "adhocBudgets") }
-                recordPreview("adhocBudgets")
+                sectionHead(Copy.zh ? "本月一次性" : "One-off this month", more: { showAdhocBoard = true }) { newRecord = RowPick(id: "adhocBudgets") }
+                recordPreview("adhocBudgets") { id in
+                    if let row = book.rawRows("adhocBudgets").first(where: { RawDict.matchId($0, id) }) {
+                        editAdhocMonth = RawDict.adhocMonth(of: row)
+                    } else {
+                        editAdhocMonth = TodayPage.monthKey(Date())
+                    }
+                    editAdhoc = RowPick(id: id)
+                }
                 HStack {
                     Text(Copy.zh ? "分類預算" : "By category").font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
                     Spacer()
@@ -1242,8 +1254,10 @@ struct BudgetPage: View {
                     }
                 }
 
-                sectionHead(Copy.zh ? "定期" : "Regulars") { newRecord = RowPick(id: "recurring") }
-                recordPreview("recurring")
+                sectionHead(Copy.zh ? "定期" : "Regulars", more: { showRegularsBoard = true }) { newRecord = RowPick(id: "recurring") }
+                recordPreview("recurring") { id in
+                    editRegular = RowPick(id: id)
+                }
             }
             .padding(.bottom, 24)
         }
@@ -1253,6 +1267,32 @@ struct BudgetPage: View {
             if pick.id == "recurring" { RegularComposerSheet(rowId: nil) }
             else if pick.id == "adhocBudgets" { AdhocComposerSheet(rowId: nil, lockMonth: TodayPage.monthKey(Date())) }
             else { RecordEdit(storeKey: pick.id, rowId: nil) }
+        }
+        .sheet(item: $editAdhoc) { pick in
+            AdhocComposerSheet(rowId: pick.id, lockMonth: editAdhocMonth)
+        }
+        .sheet(item: $editRegular) { pick in
+            RegularComposerSheet(rowId: pick.id)
+        }
+        .sheet(isPresented: $showAdhocBoard) {
+            NavigationStack {
+                ScrollView {
+                    AdhocBoard().padding(.bottom, 24)
+                }
+                .background(Ink.background)
+                .navigationTitle(Copy.zh ? "一次性" : "One-offs")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "完成" : "Done") { showAdhocBoard = false } } }
+            }
+        }
+        .sheet(isPresented: $showRegularsBoard) {
+            NavigationStack {
+                ScrollView {
+                    RegularsBoard().padding(.bottom, 24)
+                }
+                .background(Ink.background)
+                .navigationTitle(Copy.zh ? "固定收支" : "Regulars")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "完成" : "Done") { showRegularsBoard = false } } }
+            }
         }
         .overlay {
             if editingCap {
@@ -1358,17 +1398,59 @@ struct BudgetPage: View {
         .background(hot ? Ink.accentSoft : Color(red: 0.949, green: 0.949, blue: 0.969))
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
-    private func sectionHead(_ title: String, add: @escaping () -> Void) -> some View {
+    private func sectionHead(_ title: String, more: (() -> Void)? = nil, add: @escaping () -> Void) -> some View {
         HStack {
             Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
             Spacer()
+            if let more {
+                Button(action: more) {
+                    Text(Copy.zh ? "全部" : "All")
+                        .font(.system(size: 14, weight: .semibold))
+                }
+                .foregroundStyle(Ink.accent)
+            }
             Button(action: add) { Image(systemName: "plus").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
         }
         .padding(.horizontal, 16)
         .padding(.top, 8)
     }
-    private func recordPreview(_ key: String) -> some View {
-        let rows = book.bag(key).prefix(4)
+    private func recordPreview(_ key: String, onEdit: @escaping (String) -> Void) -> some View {
+        let month = TodayPage.monthKey(Date())
+        let rows: [BagRow] = {
+            if key == "adhocBudgets" {
+                return book.rawRows(key).compactMap { dict -> BagRow? in
+                    let id = RawDict.text(dict["id"])
+                    guard !id.isEmpty else { return nil }
+                    let when = {
+                        let d = RawDict.text(dict["date"])
+                        if !d.isEmpty { return d }
+                        return RawDict.text(dict["month"])
+                    }()
+                    // Budget preview: this month, not yet paid (match web AdhocBlock)
+                    guard when.hasPrefix(month), dict["paidOn"] == nil else { return nil }
+                    let title = Copy.name(RawDict.text(dict["label"]), RawDict.text(dict["labelZh"]))
+                    let ccy = RawDict.text(dict["currency"], "HKD")
+                    let detail = Copy.money(RawDict.number(dict["amount"]), ccy.isEmpty ? "HKD" : ccy) + " · " + when
+                    return BagRow(id: id, title: title.isEmpty ? id : title, detail: detail)
+                }
+                .prefix(6)
+                .map { $0 }
+            }
+            if key == "recurring" {
+                return book.rawRows(key).compactMap { dict -> BagRow? in
+                    let id = RawDict.text(dict["id"])
+                    guard !id.isEmpty else { return nil }
+                    let title = Copy.name(RawDict.text(dict["label"]), RawDict.text(dict["labelZh"]))
+                    let ccy = RawDict.text(dict["currency"], "HKD")
+                    let next = RawDict.text(dict["nextDate"])
+                    let detail = Copy.money(RawDict.number(dict["amount"]), ccy.isEmpty ? "HKD" : ccy) + (next.isEmpty ? "" : " · " + next)
+                    return BagRow(id: id, title: title.isEmpty ? id : title, detail: detail)
+                }
+                .prefix(6)
+                .map { $0 }
+            }
+            return Array(book.bag(key).prefix(4))
+        }()
         return Group {
             if rows.isEmpty {
                 Text(Copy.zh ? "未有紀錄" : "Nothing yet").font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
@@ -1376,13 +1458,19 @@ struct BudgetPage: View {
                 Card {
                     ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 { Hairline() }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(row.title).foregroundStyle(Ink.foreground)
-                            if !row.detail.isEmpty { Text(row.detail).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                        Button { onEdit(row.id) } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title).foregroundStyle(Ink.foreground)
+                                    if !row.detail.isEmpty { Text(row.detail).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 48)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 48)
+                        .buttonStyle(PressStyle())
                     }
                 }
             }

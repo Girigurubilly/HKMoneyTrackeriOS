@@ -141,6 +141,39 @@ enum RegularsCalc {
         return sum
     }
 
+
+    /// Port of web `regularSettledInMonth`.
+    static func isSettled(
+        row: [String: Any],
+        month: String,
+        iso: String,
+        txs: [Txn],
+        txnRecurringId: (String) -> String
+    ) -> Bool {
+        let rid = string(row["id"])
+        let type = string(row["type"])
+        let accountId = string(row["accountId"])
+        let amount = number(row["amount"])
+        let monthly = string(row["frequency"], "monthly") == "monthly"
+        let due = chargedDay(of: row)
+        return txs.contains { tx in
+            if tx.planned || tx.type == "miles" { return false }
+            let linked = !rid.isEmpty && txnRecurringId(tx.id) == rid
+            if monthly {
+                if !tx.date.hasPrefix(month) { return false }
+                if linked { return true }
+            } else if tx.date != iso {
+                return false
+            } else if linked {
+                return true
+            }
+            if tx.type != type || tx.accountId != accountId || abs(tx.amount - amount) >= 0.01 { return false }
+            if tx.date == iso { return true }
+            let postedDay = Int(tx.date.dropFirst(8).prefix(2)) ?? 0
+            return monthly && due >= 28 && postedDay >= due && postedDay <= 31
+        }
+    }
+
     static func string(_ value: Any?, _ fallback: String = "") -> String {
         if let s = value as? String { return s }
         if let n = value as? NSNumber { return n.stringValue }

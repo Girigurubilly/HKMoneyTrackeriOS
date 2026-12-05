@@ -302,6 +302,10 @@ final class Book: ObservableObject {
         }
     }
 
+    func recurringId(for txnId: String) -> String {
+        str(txnRaw[txnId]?["recurringId"])
+    }
+
     func rawRows(_ key: String) -> [[String: Any]] {
         if key == "mortgage", let one = snapshot[key] as? [String: Any], !(snapshot[key] is [[String: Any]]) {
             return [one]
@@ -658,7 +662,7 @@ final class Book: ObservableObject {
         persist()
     }
 
-    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil) {
+    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil, recurringId: String = "") {
         let id = UUID().uuidString
         let ccy = currency ?? accounts.first { $0.id == accountId }?.currency ?? "HKD"
         let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
@@ -668,6 +672,7 @@ final class Book: ObservableObject {
         if !tripId.isEmpty { raw["tripId"] = tripId }
         if adhoc { raw["adhoc"] = true }
         if planned { raw["planned"] = true }
+        if !recurringId.isEmpty { raw["recurringId"] = recurringId }
         if type == "miles" { raw["milesType"] = "earn" }
         txnRaw[id] = raw
         if !planned { apply(tx, sign: 1) }
