@@ -136,7 +136,7 @@ enum PadMath {
         func parseFactor() -> Double? {
             if peek() == "+" { s.formIndex(after: &i); return parseFactor() }
             if peek() == "-" { s.formIndex(after: &i); return parseFactor().map { -$0 } }
-            var start = i
+            let start = i
             var saw = false
             while let c = peek(), c.isNumber || c == "." {
                 saw = true

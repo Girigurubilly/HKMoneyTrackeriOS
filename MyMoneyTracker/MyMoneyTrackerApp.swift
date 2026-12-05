@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     static func locksPortrait(_ window: UIWindow?) -> Bool {
         guard let scene = window?.windowScene else { return false }
         let role = scene.session.role
-        if role == .windowExternalDisplay || role == .windowExternalDisplayNonInteractive { return true }
+        if role == .windowExternalDisplayNonInteractive { return true }
         if scene.screen != UIScreen.main { return true }
         let scale = max(scene.screen.scale, 1)
         let native = scene.screen.nativeBounds

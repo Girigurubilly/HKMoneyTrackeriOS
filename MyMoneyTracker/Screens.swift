@@ -196,7 +196,7 @@ struct TodayPage: View {
 
     private var activeTrip: Trip? {
         let today = Self.dayKey(Date())
-        return book.trips.first { !$0.start.isEmpty && !$0.end.isEmpty && trip.start <= today && today <= trip.end }
+        return book.trips.first { !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end }
     }
     private var grouped: [String: [Txn]] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
