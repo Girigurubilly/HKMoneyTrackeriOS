@@ -136,7 +136,7 @@ final class Book: ObservableObject {
         let id = UUID().uuidString
         let group = Copy.groupFor(type)
         let order = (accounts.filter { Copy.groupFor($0.type) == group }.map(\.sortOrder).max() ?? -1) + 1
-        accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, balance: balance, includeInNetWorth: type != "miles", group: group, hidden: false, sortOrder: order))
+        accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, group: group, balance: balance, includeInNetWorth: type != "miles", hidden: false, sortOrder: order))
         accountRaw[id] = [:]
         persist()
     }
