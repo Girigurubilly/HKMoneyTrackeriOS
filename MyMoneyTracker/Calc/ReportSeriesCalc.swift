@@ -9,13 +9,19 @@ struct MonthSeriesPoint: Equatable {
     var savingsRate: Double? { income > 0 ? net / income : nil }
 }
 
+struct PeriodCategoryRow: Equatable {
+    var id: String
+    var name: String
+    var amount: Double
+}
+
 struct PeriodTotals: Equatable {
     var income: Double
     var expense: Double
     var net: Double { income - expense }
     var savingsRate: Double? { income > 0 ? net / income : nil }
-    var incomeRows: [(id: String, name: String, amount: Double)]
-    var expenseRows: [(id: String, name: String, amount: Double)]
+    var incomeRows: [PeriodCategoryRow]
+    var expenseRows: [PeriodCategoryRow]
 }
 
 struct YearCompareModeRow: Equatable {
@@ -93,11 +99,11 @@ enum ReportSeriesCalc {
                 expMap[key, default: 0] += hkd
             }
         }
-        func rows(_ map: [String: Double]) -> [(id: String, name: String, amount: Double)] {
+        func rows(_ map: [String: Double]) -> [PeriodCategoryRow] {
             map.sorted { $0.value > $1.value }.prefix(8).map { pair in
                 let name = categories.first { $0.id == pair.key }.map { Copy.name($0.name, $0.nameZh) }
                     ?? (Copy.zh ? "其他" : "Other")
-                return (pair.key, name, pair.value)
+                return PeriodCategoryRow(id: pair.key, name: name, amount: pair.value)
             }
         }
         return PeriodTotals(income: inc, expense: exp, incomeRows: rows(incMap), expenseRows: rows(expMap))
