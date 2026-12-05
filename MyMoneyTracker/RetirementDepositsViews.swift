@@ -201,89 +201,181 @@ struct RetirementAccountEditor: View {
     @State private var scheduledMonthly = ""
     @State private var scheduledYears = "10"
     @State private var notes = ""
+    @State private var pickCurrency = false
+    @State private var pickFrequency = false
 
     private let types = ["MPF", "ORSO", "TVC", "QDAP", "PENSION", "ANNUITY", "OTHER_LOCKED_RETIREMENT"]
     private var isPayout: Bool { ["ANNUITY", "QDAP", "PENSION"].contains(type) }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(Copy.zh ? "類型" : "Type") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(types, id: \.self) { t in
-                                Button {
-                                    type = t
-                                    if name.isEmpty || types.contains(name) || ["MPF", "ORSO", "TVC", "QDAP", "Pension", "Annuity", "Locked retirement"].contains(name) {
-                                        name = defaultName(t)
-                                    }
-                                } label: {
-                                    Text(typeChip(t))
-                                        .font(.system(size: 12, weight: .semibold))
-                                        .padding(.horizontal, 12)
-                                        .frame(height: 36)
-                                        .background(type == t ? Ink.accent : Ink.elevated)
-                                        .foregroundStyle(type == t ? Color.white : Ink.foreground)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
+        ComposerEditorPage(
+            title: rowId == nil ? (Copy.zh ? "新退休帳戶" : "New account") : (Copy.zh ? "編輯退休帳戶" : "Edit account"),
+            onCancel: { dismiss() },
+            onSave: save
+        ) {
+            Text(Copy.zh ? "類型" : "Type")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(types, id: \.self) { t in
+                        Button {
+                            type = t
+                            if name.isEmpty || types.contains(name) || ["MPF", "ORSO", "TVC", "QDAP", "Pension", "Annuity", "Locked retirement"].contains(name) {
+                                name = defaultName(t)
                             }
-                        }
-                    }
-                }
-                Section(Copy.zh ? "基本" : "Basics") {
-                    TextField(Copy.zh ? "名稱" : "Name", text: $name)
-                    if isPayout {
-                        TextField(Copy.zh ? "每月年金／收入" : "Monthly payout", text: $scheduledMonthly).keyboardType(.decimalPad)
-                        TextField(Copy.zh ? "年期" : "Years", text: $scheduledYears).keyboardType(.numberPad)
-                        if type != "ANNUITY" {
-                            TextField(Copy.zh ? "結餘（如有）" : "Balance (if any)", text: $balance).keyboardType(.decimalPad)
-                        }
-                    } else {
-                        TextField(Copy.zh ? "結餘" : "Balance", text: $balance).keyboardType(.decimalPad)
-                    }
-                    TextField(Copy.zh ? "貨幣" : "Currency", text: $currency).textInputAutocapitalization(.characters)
-                    TextField(Copy.zh ? "可取年齡" : "Access age", text: $accessibleAge).keyboardType(.numberPad)
-                }
-                if !isPayout || type != "ANNUITY" {
-                    Section(Copy.zh ? "供款" : "Contributions") {
-                        Picker(Copy.zh ? "頻率" : "Frequency", selection: $frequency) {
-                            Text(Copy.zh ? "每月" : "Monthly").tag("monthly")
-                            Text(Copy.zh ? "每季" : "Quarterly").tag("quarterly")
-                            Text(Copy.zh ? "每年" : "Yearly").tag("annual")
-                        }
-                        TextField(Copy.zh ? "自己供款" : "Employee", text: $employee).keyboardType(.decimalPad)
-                        TextField(Copy.zh ? "僱主供款" : "Employer", text: $employer).keyboardType(.decimalPad)
-                        TextField(Copy.zh ? "自願供款" : "Voluntary", text: $voluntary).keyboardType(.decimalPad)
-                        Toggle(Copy.zh ? "仍在供款" : "Still contributing", isOn: Binding(
-                            get: { status == "active" },
-                            set: { status = $0 ? "active" : "contribution_stopped" }
-                        ))
-                    }
-                }
-                Section(Copy.zh ? "回報同計劃" : "Return & plan") {
-                    TextField(Copy.zh ? "預期年回報 %" : "Expected annual return %", text: $expectedReturn).keyboardType(.decimalPad)
-                    Toggle(Copy.zh ? "計入退休推算" : "Include in retirement projection", isOn: $includeInProjection)
-                    TextField(Copy.zh ? "備註" : "Notes", text: $notes)
-                }
-                if rowId != nil {
-                    Section {
-                        Button(role: .destructive) {
-                            if let id = rowId { book.deleteRow("retirementAccounts", id) }
-                            dismiss()
                         } label: {
-                            Text(Copy.zh ? "刪除帳戶" : "Delete account")
+                            Text(typeChip(t))
+                                .font(.system(size: 12, weight: .semibold))
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(type == t ? Ink.accent : Ink.elevated)
+                                .foregroundStyle(type == t ? Color.white : Ink.foreground)
+                                .clipShape(Capsule())
                         }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+
+            Text(Copy.zh ? "基本" : "Basics")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+            ComposerLabeledRow(label: Copy.zh ? "名稱" : "Name") {
+                TextField("", text: $name).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            if isPayout {
+                ComposerLabeledRow(label: Copy.zh ? "每月年金／收入" : "Monthly payout") {
+                    TextField("0", text: $scheduledMonthly).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+                }
+                ComposerLabeledRow(label: Copy.zh ? "年期" : "Years") {
+                    TextField("0", text: $scheduledYears).keyboardType(.numberPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+                }
+                if type != "ANNUITY" {
+                    ComposerLabeledRow(label: Copy.zh ? "結餘（如有）" : "Balance (if any)") {
+                        TextField("0", text: $balance).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+                    }
+                }
+            } else {
+                ComposerLabeledRow(label: Copy.zh ? "結餘" : "Balance") {
+                    TextField("0", text: $balance).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+                }
+            }
+            Button { pickCurrency = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "貨幣" : "Currency") {
+                    HStack(spacing: 4) {
+                        Text(currency).foregroundStyle(Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
                     }
                 }
             }
-            .navigationTitle(rowId == nil ? (Copy.zh ? "新退休帳戶" : "New account") : (Copy.zh ? "編輯退休帳戶" : "Edit account"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(Copy.zh ? "儲存" : "Save", action: save) }
+            .buttonStyle(PressStyle())
+            ComposerLabeledRow(label: Copy.zh ? "可取年齡" : "Access age") {
+                TextField("65", text: $accessibleAge).keyboardType(.numberPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
             }
-            .onAppear(perform: load)
+
+            if !isPayout || type != "ANNUITY" {
+                Text(Copy.zh ? "供款" : "Contributions")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 16)
+                    .padding(.bottom, 6)
+                Button { pickFrequency = true } label: {
+                    ComposerLabeledRow(label: Copy.zh ? "頻率" : "Frequency") {
+                        HStack(spacing: 4) {
+                            Text(freqLabel).foregroundStyle(Ink.foreground)
+                            Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
+                        }
+                    }
+                }
+                .buttonStyle(PressStyle())
+                ComposerLabeledRow(label: Copy.zh ? "自己供款" : "Employee") {
+                    TextField("0", text: $employee).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+                }
+                ComposerLabeledRow(label: Copy.zh ? "僱主供款" : "Employer") {
+                    TextField("0", text: $employer).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+                }
+                ComposerLabeledRow(label: Copy.zh ? "自願供款" : "Voluntary") {
+                    TextField("0", text: $voluntary).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+                }
+                Toggle(Copy.zh ? "仍在供款" : "Still contributing", isOn: Binding(
+                    get: { status == "active" },
+                    set: { status = $0 ? "active" : "contribution_stopped" }
+                ))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+            }
+
+            Text(Copy.zh ? "回報同計劃" : "Return & plan")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+            ComposerLabeledRow(label: Copy.zh ? "預期年回報 %" : "Expected annual return %") {
+                TextField("5", text: $expectedReturn).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+            }
+            Toggle(Copy.zh ? "計入退休推算" : "Include in retirement projection", isOn: $includeInProjection)
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+                .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+            ComposerLabeledRow(label: Copy.zh ? "備註" : "Notes") {
+                TextField("", text: $notes).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+
+            if rowId != nil {
+                Button(role: .destructive) {
+                    if let id = rowId { book.deleteRow("retirementAccounts", id) }
+                    dismiss()
+                } label: {
+                    Text(Copy.zh ? "刪除帳戶" : "Delete account")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.expense)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                }
+                .padding(.top, 16)
+            }
+        }
+        .sheet(isPresented: $pickCurrency) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "貨幣" : "Currency",
+                selectedId: currency,
+                items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+                onCancel: { pickCurrency = false },
+                onSelect: { currency = $0; pickCurrency = false }
+            )
+        }
+        .sheet(isPresented: $pickFrequency) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "頻率" : "Frequency",
+                selectedId: frequency,
+                items: [
+                    ComposerChoiceItem(id: "monthly", title: Copy.zh ? "每月" : "Monthly"),
+                    ComposerChoiceItem(id: "quarterly", title: Copy.zh ? "每季" : "Quarterly"),
+                    ComposerChoiceItem(id: "annual", title: Copy.zh ? "每年" : "Yearly"),
+                ],
+                onCancel: { pickFrequency = false },
+                onSelect: { frequency = $0; pickFrequency = false }
+            )
+        }
+        .onAppear(perform: load)
+    }
+
+    private var freqLabel: String {
+        switch frequency {
+        case "quarterly": return Copy.zh ? "每季" : "Quarterly"
+        case "annual", "yearly": return Copy.zh ? "每年" : "Yearly"
+        default: return Copy.zh ? "每月" : "Monthly"
         }
     }
 
@@ -399,47 +491,125 @@ struct TimeDepositEditor: View {
     @State private var interest = ""
     @State private var accountId = ""
     @State private var proceeds = ""
+    @State private var pickAccount = false
+    @State private var pickCurrency = false
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section(Copy.zh ? "定期存款" : "Time deposit") {
-                    TextField(Copy.zh ? "銀行" : "Bank", text: $bank)
-                    TextField(Copy.zh ? "本金" : "Principal", text: $amount).keyboardType(.decimalPad)
-                    TextField(Copy.zh ? "貨幣" : "Currency", text: $currency).textInputAutocapitalization(.characters)
-                    TextField(Copy.zh ? "年利率 %" : "Annual rate %", text: $rate).keyboardType(.decimalPad)
-                    TextField(Copy.zh ? "開始 yyyy-MM-dd" : "Start yyyy-MM-dd", text: $startDate)
-                        .textInputAutocapitalization(.never)
-                    TextField(Copy.zh ? "到期 yyyy-MM-dd" : "Maturity yyyy-MM-dd", text: $endDate)
-                        .textInputAutocapitalization(.never)
-                    TextField(Copy.zh ? "利息（可留空自動）" : "Interest (optional)", text: $interest).keyboardType(.decimalPad)
-                }
-                Section(Copy.zh ? "帳戶" : "Account") {
-                    Picker(Copy.zh ? "連結帳戶" : "Linked account", selection: $accountId) {
-                        Text(Copy.zh ? "冇指定" : "None").tag("")
-                        ForEach(book.accounts.filter { $0.currency != "MILES" }) { acc in
-                            Text(Copy.name(acc.name, acc.nameZh)).tag(acc.id)
-                        }
-                    }
-                    TextField(Copy.zh ? "到期去向" : "Proceeds destination", text: $proceeds)
-                }
-                if rowId != nil {
-                    Section {
-                        Button(role: .destructive) {
-                            if let id = rowId { book.deleteRow("deposits", id) }
-                            dismiss()
-                        } label: { Text(Copy.zh ? "刪除" : "Delete") }
+        ComposerEditorPage(
+            title: rowId == nil ? (Copy.zh ? "新定期" : "New deposit") : (Copy.zh ? "編輯定期" : "Edit deposit"),
+            onCancel: { dismiss() },
+            onSave: save
+        ) {
+            sectionLabel(Copy.zh ? "定期存款" : "Time deposit")
+            ComposerLabeledRow(label: Copy.zh ? "銀行" : "Bank") {
+                TextField("", text: $bank)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "本金" : "Principal") {
+                TextField("0", text: $amount)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+                    .monospacedDigit()
+            }
+            Button { pickCurrency = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "貨幣" : "Currency") {
+                    HStack(spacing: 4) {
+                        Text(currency).foregroundStyle(Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
                     }
                 }
             }
-            .navigationTitle(rowId == nil ? (Copy.zh ? "新定期" : "New deposit") : (Copy.zh ? "編輯定期" : "Edit deposit"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(Copy.zh ? "儲存" : "Save", action: save) }
+            .buttonStyle(PressStyle())
+            ComposerLabeledRow(label: Copy.zh ? "年利率 %" : "Annual rate %") {
+                TextField("0", text: $rate)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+                    .monospacedDigit()
             }
-            .onAppear(perform: load)
+            ComposerLabeledRow(label: Copy.zh ? "開始" : "Start") {
+                TextField("yyyy-MM-dd", text: $startDate)
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "到期" : "Maturity") {
+                TextField("yyyy-MM-dd", text: $endDate)
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "利息（可留空）" : "Interest (optional)") {
+                TextField("", text: $interest)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+                    .monospacedDigit()
+            }
+            sectionLabel(Copy.zh ? "帳戶" : "Account")
+            Button { pickAccount = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "連結帳戶" : "Linked account") {
+                    HStack(spacing: 4) {
+                        Text(accountTitle).foregroundStyle(accountId.isEmpty ? Ink.muted : Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
+                    }
+                }
+            }
+            .buttonStyle(PressStyle())
+            ComposerLabeledRow(label: Copy.zh ? "到期去向" : "Proceeds destination") {
+                TextField("", text: $proceeds)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            if rowId != nil {
+                Button(role: .destructive) {
+                    if let id = rowId { book.deleteRow("deposits", id) }
+                    dismiss()
+                } label: {
+                    Text(Copy.zh ? "刪除" : "Delete")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.expense)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                }
+                .padding(.top, 16)
+            }
         }
+        .sheet(isPresented: $pickAccount) {
+            ComposerChoiceSheet(
+                title: ComposerCopy.account,
+                selectedId: accountId,
+                groups: ComposerChoiceSheet.accountGroups(from: book),
+                onCancel: { pickAccount = false },
+                onSelect: { accountId = $0; pickAccount = false }
+            )
+        }
+        .sheet(isPresented: $pickCurrency) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "貨幣" : "Currency",
+                selectedId: currency,
+                items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+                onCancel: { pickCurrency = false },
+                onSelect: { currency = $0; pickCurrency = false }
+            )
+        }
+        .onAppear(perform: load)
+    }
+
+    private var accountTitle: String {
+        if accountId.isEmpty { return Copy.zh ? "冇指定" : "None" }
+        return book.accounts.first { $0.id == accountId }.map { Copy.name($0.name, $0.nameZh) } ?? accountId
+    }
+
+    private func sectionLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(Ink.muted)
+            .padding(.horizontal, 16)
+            .padding(.top, 18)
+            .padding(.bottom, 6)
     }
 
     private func load() {
@@ -498,6 +668,9 @@ struct MarathonPromoEditor: View {
     @State private var access = "unknown"
     @State private var tiers: [MarathonTier] = []
     @State private var rateText: [String: String] = [:]
+    @State private var pickAccount = false
+    @State private var pickCurrency = false
+    @State private var pickAccess = false
 
     private var priced: [MarathonTier] {
         tiers.map { t in
@@ -511,109 +684,230 @@ struct MarathonPromoEditor: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(Copy.zh
-                         ? "預設欄位係公開嘅 Marathon 檔期參考，可以改日期同利率。"
-                         : "Seeded from published Marathon bands — every date and rate stays editable.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
-                Section(Copy.zh ? "優惠存款" : "Promo saving") {
-                    TextField(Copy.zh ? "名稱" : "Name", text: $name)
-                    Picker(Copy.zh ? "連結帳戶" : "Linked account", selection: $accountId) {
-                        Text(Copy.zh ? "冇指定" : "None").tag("")
-                        ForEach(book.accounts.filter { $0.currency != "MILES" && $0.type != "miles" }) { acc in
-                            Text(Copy.name(acc.name, acc.nameZh)).tag(acc.id)
-                        }
-                    }
-                    Picker(Copy.zh ? "貨幣" : "Currency", selection: $currency) {
-                        Text("HKD").tag("HKD")
-                        Text("USD").tag("USD")
-                    }
-                    .onChange(of: currency) { _, next in
-                        guard rowId == nil else { return }
-                        seedTiers(for: next)
-                    }
-                    TextField(Copy.zh ? "本金" : "Amount", text: $amount).keyboardType(.decimalPad)
-                }
-                Section(Copy.zh ? "利率檔期" : "Rate tiers") {
-                    ForEach(Array(tiers.enumerated()), id: \.element.id) { index, tier in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("\(index + 1)").font(.caption).foregroundStyle(.secondary)
-                                Spacer()
-                                Button(role: .destructive) {
-                                    tiers.removeAll { $0.id == tier.id }
-                                    rateText[tier.id] = nil
-                                } label: {
-                                    Image(systemName: "trash")
-                                }
-                            }
-                            TextField(Copy.zh ? "開始 yyyy-MM-dd" : "Start yyyy-MM-dd", text: bindingFrom(tier.id))
-                                .textInputAutocapitalization(.never)
-                            TextField(Copy.zh ? "結束 yyyy-MM-dd" : "End yyyy-MM-dd", text: bindingTo(tier.id))
-                                .textInputAutocapitalization(.never)
-                            HStack {
-                                TextField(Copy.zh ? "年利率 %" : "Rate %", text: bindingRate(tier.id))
-                                    .keyboardType(.decimalPad)
-                                Spacer()
-                                let row = estimate.rows.first { $0.id == tier.id }
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(Copy.zh ? "\(row?.days ?? 0) 日" : "\(row?.days ?? 0) days")
-                                        .font(.caption).foregroundStyle(.secondary)
-                                    Text("+" + Copy.money(row?.interest ?? 0, currency))
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(Ink.income)
-                                        .monospacedDigit()
-                                }
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                    Button(Copy.zh ? "新增檔期" : "Add tier") { addTier() }
-                }
-                if estimate.overlap {
-                    Section {
-                        Text(Copy.zh ? "檔期日期有重疊，利息估算可能重複計算。" : "Tier dates overlap — interest may be double-counted.")
-                            .font(.footnote)
-                            .foregroundStyle(Ink.expense)
-                    }
-                }
-                Section {
-                    HStack {
-                        Text(Copy.zh ? "估算利息" : "Estimated interest")
-                        Spacer()
-                        Text("+" + Copy.money(estimate.total, currency))
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Ink.income)
-                            .monospacedDigit()
-                    }
-                    Picker(Copy.zh ? "資金靈活度" : "Accessibility", selection: $access) {
-                        Text(Copy.zh ? "未知" : "Unknown").tag("unknown")
-                        Text(Copy.zh ? "可動用" : "Accessible").tag("accessible")
-                        Text(Copy.zh ? "受限" : "Restricted").tag("restricted")
-                    }
-                }
-                if rowId != nil {
-                    Section {
-                        Button(role: .destructive) {
-                            if let id = rowId { book.deleteRow("promoSavings", id) }
-                            dismiss()
-                        } label: { Text(Copy.zh ? "刪除" : "Delete") }
+        ComposerEditorPage(
+            title: rowId == nil
+                ? (Copy.zh ? "新增 Marathon" : "Add Marathon")
+                : (Copy.zh ? "編輯優惠存款" : "Edit promo"),
+            onCancel: { dismiss() },
+            onSave: save
+        ) {
+            Text(Copy.zh
+                 ? "預設欄位係公開嘅 Marathon 檔期參考，可以改日期同利率。"
+                 : "Seeded from published Marathon bands — every date and rate stays editable.")
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+
+            ComposerLabeledRow(label: Copy.zh ? "名稱" : "Name") {
+                TextField("", text: $name)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            Button { pickAccount = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "連結帳戶" : "Linked account") {
+                    HStack(spacing: 4) {
+                        Text(accountTitle).foregroundStyle(accountId.isEmpty ? Ink.muted : Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
                     }
                 }
             }
-            .navigationTitle(rowId == nil
-                             ? (Copy.zh ? "新增 Marathon" : "Add Marathon")
-                             : (Copy.zh ? "編輯優惠存款" : "Edit promo"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(Copy.zh ? "儲存" : "Save", action: save) }
+            .buttonStyle(PressStyle())
+            Button { pickCurrency = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "貨幣" : "Currency") {
+                    HStack(spacing: 4) {
+                        Text(currency).foregroundStyle(Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
+                    }
+                }
             }
-            .onAppear(perform: load)
+            .buttonStyle(PressStyle())
+            ComposerLabeledRow(label: Copy.zh ? "本金" : "Amount") {
+                TextField("0", text: $amount)
+                    .keyboardType(.decimalPad)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+                    .monospacedDigit()
+            }
+
+            Text(Copy.zh ? "利率檔期" : "Rate tiers")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 18)
+                .padding(.bottom, 6)
+
+            VStack(spacing: 0) {
+                ForEach(Array(tiers.enumerated()), id: \.element.id) { index, tier in
+                    if index > 0 { Ink.line.frame(height: 1) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack {
+                            Text("\(index + 1)")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Ink.muted)
+                            Spacer()
+                            Button(role: .destructive) {
+                                tiers.removeAll { $0.id == tier.id }
+                                rateText[tier.id] = nil
+                            } label: {
+                                Image(systemName: "trash")
+                                    .foregroundStyle(Ink.expense)
+                                    .frame(width: 44, height: 44)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        ComposerLabeledRow(label: Copy.zh ? "開始" : "Start") {
+                            TextField("yyyy-MM-dd", text: bindingFrom(tier.id))
+                                .textInputAutocapitalization(.never)
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(Ink.accent)
+                        }
+                        ComposerLabeledRow(label: Copy.zh ? "結束" : "End") {
+                            TextField("yyyy-MM-dd", text: bindingTo(tier.id))
+                                .textInputAutocapitalization(.never)
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(Ink.accent)
+                        }
+                        HStack {
+                            Text(Copy.zh ? "年利率 %" : "Rate %")
+                                .font(.system(size: 15))
+                                .foregroundStyle(Ink.muted)
+                            TextField("0", text: bindingRate(tier.id))
+                                .keyboardType(.decimalPad)
+                                .frame(width: 72)
+                                .multilineTextAlignment(.trailing)
+                                .foregroundStyle(Ink.accent)
+                                .monospacedDigit()
+                            Spacer()
+                            let rowEst = estimate.rows.first { $0.id == tier.id }
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(Copy.zh ? "\(rowEst?.days ?? 0) 日" : "\(rowEst?.days ?? 0) days")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Ink.muted)
+                                Text("+" + Copy.money(rowEst?.interest ?? 0, currency))
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(Ink.income)
+                                    .monospacedDigit()
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                        .frame(minHeight: 48)
+                    }
+                }
+            }
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+
+            Button(action: addTier) {
+                Text(Copy.zh ? "新增檔期" : "Add tier")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Ink.foreground)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 44)
+                    .background(Ink.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(PressStyle())
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
+            if estimate.overlap {
+                Text(Copy.zh ? "檔期日期有重疊，利息估算可能重複計算。" : "Tier dates overlap — interest may be double-counted.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.expense)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
+            }
+
+            HStack {
+                Text(Copy.zh ? "估算利息" : "Estimated interest")
+                    .font(.system(size: 15))
+                Spacer()
+                Text("+" + Copy.money(estimate.total, currency))
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Ink.income)
+                    .monospacedDigit()
+            }
+            .padding(16)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.top, 12)
+
+            Button { pickAccess = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "資金靈活度" : "Accessibility") {
+                    HStack(spacing: 4) {
+                        Text(accessLabel).foregroundStyle(Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
+                    }
+                }
+            }
+            .buttonStyle(PressStyle())
+
+            if rowId != nil {
+                Button(role: .destructive) {
+                    if let id = rowId { book.deleteRow("promoSavings", id) }
+                    dismiss()
+                } label: {
+                    Text(Copy.zh ? "刪除" : "Delete")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Ink.expense)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                }
+                .padding(.top, 16)
+            }
+        }
+        .sheet(isPresented: $pickAccount) {
+            ComposerChoiceSheet(
+                title: ComposerCopy.account,
+                selectedId: accountId,
+                groups: ComposerChoiceSheet.accountGroups(from: book),
+                onCancel: { pickAccount = false },
+                onSelect: { accountId = $0; pickAccount = false }
+            )
+        }
+        .sheet(isPresented: $pickCurrency) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "貨幣" : "Currency",
+                selectedId: currency,
+                items: ["HKD", "USD"].map { ComposerChoiceItem(id: $0, title: $0) },
+                onCancel: { pickCurrency = false },
+                onSelect: { next in
+                    currency = next
+                    if rowId == nil { seedTiers(for: next) }
+                    pickCurrency = false
+                }
+            )
+        }
+        .sheet(isPresented: $pickAccess) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "資金靈活度" : "Accessibility",
+                selectedId: access,
+                items: [
+                    ComposerChoiceItem(id: "unknown", title: Copy.zh ? "未知" : "Unknown"),
+                    ComposerChoiceItem(id: "accessible", title: Copy.zh ? "可動用" : "Accessible"),
+                    ComposerChoiceItem(id: "restricted", title: Copy.zh ? "受限" : "Restricted"),
+                ],
+                onCancel: { pickAccess = false },
+                onSelect: { access = $0; pickAccess = false }
+            )
+        }
+        .onAppear(perform: load)
+    }
+
+    private var accountTitle: String {
+        if accountId.isEmpty { return Copy.zh ? "冇指定" : "None" }
+        return book.accounts.first { $0.id == accountId }.map { Copy.name($0.name, $0.nameZh) } ?? accountId
+    }
+
+    private var accessLabel: String {
+        switch access {
+        case "accessible": return Copy.zh ? "可動用" : "Accessible"
+        case "restricted": return Copy.zh ? "受限" : "Restricted"
+        default: return Copy.zh ? "未知" : "Unknown"
         }
     }
 
@@ -704,7 +998,7 @@ struct MarathonPromoEditor: View {
         let label = name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? (Copy.zh ? "渣打 Marathon" : "SCB Marathon")
             : name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var row: [String: Any] = [
+        let row: [String: Any] = [
             "id": id,
             "accountId": accountId,
             "residualHkd": residual,

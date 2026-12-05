@@ -461,50 +461,66 @@ struct AddSheet: View {
     }
 
     private func accountPicker(_ binding: Binding<String>, _ show: Binding<Bool>) -> some View {
-        NavigationStack {
-            List {
-                ForEach(kind == "miles"
-                        ? book.accounts.filter { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }
-                        : moneyAccounts(book, kid: kid)) { acc in
-                    Button {
-                        binding.wrappedValue = acc.id
-                        if acc.currency != "MILES", kind != "miles" { currency = acc.currency }
-                        show.wrappedValue = false
-                    } label: {
-                        HStack {
-                            Text(Copy.name(acc.name, acc.nameZh))
-                            Spacer()
-                            if acc.id == binding.wrappedValue { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
-                        }
-                    }
-                }
+        let accounts = kind == "miles"
+            ? book.accounts.filter { !$0.hidden && ($0.type == "miles" || $0.currency == "MILES") }
+            : moneyAccounts(book, kid: kid)
+        let groups: [ComposerChoiceGroup] = {
+            if kind == "miles" {
+                return [ComposerChoiceGroup(
+                    id: "miles",
+                    title: "",
+                    items: accounts.map { ComposerChoiceItem(id: $0.id, title: Copy.name($0.name, $0.nameZh)) }
+                )]
             }
-            .navigationTitle(ComposerCopy.account)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { show.wrappedValue = false } } }
-        }
+            return ComposerChoiceSheet.accountGroups(from: book).map { g in
+                ComposerChoiceGroup(
+                    id: g.id,
+                    title: g.title,
+                    items: g.items.filter { id in accounts.contains { $0.id == id.id } }
+                )
+            }.filter { !$0.items.isEmpty }
+        }()
+        return ComposerChoiceSheet(
+            title: ComposerCopy.account,
+            selectedId: binding.wrappedValue,
+            groups: groups,
+            onCancel: { show.wrappedValue = false },
+            onSelect: { id in
+                binding.wrappedValue = id
+                if let acc = book.accounts.first(where: { $0.id == id }), acc.currency != "MILES", kind != "miles" {
+                    currency = acc.currency
+                }
+                show.wrappedValue = false
+            }
+        )
     }
 
     private var currencyPicker: some View {
-        NavigationStack {
-            List(["HKD", "USD", "CNY", "EUR", "GBP", "JPY"], id: \.self) { ccy in
-                Button(ccy) { currency = ccy; pickCurrency = false }
-            }
-            .navigationTitle(Copy.zh ? "貨幣" : "Currency")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickCurrency = false } } }
-        }
+        ComposerChoiceSheet(
+            title: Copy.zh ? "貨幣" : "Currency",
+            selectedId: currency,
+            items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+            onCancel: { pickCurrency = false },
+            onSelect: { currency = $0; pickCurrency = false }
+        )
     }
 
     private var tripPicker: some View {
-        NavigationStack {
-            List {
-                Button(Copy.zh ? "無" : "None") { tripId = ""; pickTrip = false }
-                ForEach(book.trips) { trip in
-                    Button { tripId = trip.id; pickTrip = false } label: { Text(Copy.name(trip.name, trip.nameZh)) }
-                }
-            }
-            .navigationTitle(ComposerCopy.trip)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickTrip = false } } }
+        var items = [ComposerChoiceItem(id: "", title: Copy.zh ? "無" : "None")]
+        items += book.trips.map {
+            ComposerChoiceItem(
+                id: $0.id,
+                title: Copy.name($0.name, $0.nameZh),
+                detail: [$0.start, $0.end].filter { !$0.isEmpty }.joined(separator: " → ")
+            )
         }
+        return ComposerChoiceSheet(
+            title: ComposerCopy.trip,
+            selectedId: tripId,
+            items: items,
+            onCancel: { pickTrip = false },
+            onSelect: { tripId = $0; pickTrip = false }
+        )
     }
 }
 

@@ -72,35 +72,38 @@ struct CapEditorSheet: View {
     @State private var monthly = "0"
     @State private var theme = ""
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(Copy.zh ? "每月上限" : "Monthly", text: $monthly).keyboardType(.decimalPad)
-                    TextField(Copy.zh ? "主題（選填）" : "Theme (optional)", text: $theme)
-                    let suggest = book.avgSpend3Months(categoryId: cap.categoryId)
-                    if suggest > 0 {
-                        Button {
-                            monthly = String(format: "%.0f", suggest.rounded())
-                        } label: {
-                            Text((Copy.zh ? "建議（近3月平均）" : "Suggest (3‑mo avg)") + " " + Copy.money(suggest, "HKD"))
-                        }
-                    }
+        ComposerEditorPage(
+            title: Copy.name(cap.label, cap.labelZh),
+            onCancel: { dismiss() },
+            onSave: {
+                book.updateBudget(cap.id, monthly: PadMath.resolve(monthly), theme: theme.trimmingCharacters(in: .whitespaces))
+                dismiss()
+            }
+        ) {
+            ComposerLabeledRow(label: Copy.zh ? "每月上限" : "Monthly") {
+                TextField("0", text: $monthly).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
+            }
+            ComposerLabeledRow(label: Copy.zh ? "主題（選填）" : "Theme (optional)") {
+                TextField("", text: $theme).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            let suggest = book.avgSpend3Months(categoryId: cap.categoryId)
+            if suggest > 0 {
+                Button {
+                    monthly = String(format: "%.0f", suggest.rounded())
+                } label: {
+                    Text((Copy.zh ? "建議（近3月平均）" : "Suggest (3-mo avg)") + " " + Copy.money(suggest, "HKD"))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Ink.accent)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
                 }
+                .buttonStyle(PressStyle())
             }
-            .navigationTitle(Copy.name(cap.label, cap.labelZh))
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Copy.zh ? "儲存" : "Save") {
-                        book.updateBudget(cap.id, monthly: PadMath.resolve(monthly), theme: theme.trimmingCharacters(in: .whitespaces))
-                        dismiss()
-                    }
-                }
-            }
-            .onAppear {
-                monthly = cap.monthly == 0 ? "0" : String(format: "%g", cap.monthly)
-                theme = cap.theme
-            }
+        }
+        .onAppear {
+            monthly = cap.monthly == 0 ? "0" : String(format: "%g", cap.monthly)
+            theme = cap.theme
         }
     }
 }

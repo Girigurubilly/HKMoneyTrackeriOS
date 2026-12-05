@@ -182,53 +182,47 @@ struct AdhocComposerSheet: View {
     }
 
     private var accountChooser: some View {
-        NavigationStack {
-            List {
-                ForEach(moneyAccounts(book)) { acc in
-                    Button {
-                        accountId = acc.id
-                        if acc.currency != "MILES" { currency = acc.currency }
-                        pickAccount = false
-                    } label: {
-                        HStack {
-                            Text(Copy.name(acc.name, acc.nameZh))
-                            Spacer()
-                            if acc.id == accountId { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
-                        }
-                    }
+        ComposerChoiceSheet(
+            title: ComposerCopy.account,
+            selectedId: accountId,
+            groups: ComposerChoiceSheet.accountGroups(from: book),
+            onCancel: { pickAccount = false },
+            onSelect: { id in
+                accountId = id
+                if let acc = book.accounts.first(where: { $0.id == id }), acc.currency != "MILES" {
+                    currency = acc.currency
                 }
+                pickAccount = false
             }
-            .navigationTitle(ComposerCopy.account)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickAccount = false } } }
-        }
+        )
     }
 
     private var tripChooser: some View {
-        NavigationStack {
-            List {
-                Button(Copy.zh ? "無" : "None") { tripId = ""; pickTrip = false }
-                ForEach(book.trips) { trip in
-                    Button {
-                        tripId = trip.id
-                        pickTrip = false
-                    } label: {
-                        Text(Copy.name(trip.name, trip.nameZh))
-                    }
-                }
-            }
-            .navigationTitle(ComposerCopy.trip)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickTrip = false } } }
+        var items = [ComposerChoiceItem(id: "", title: Copy.zh ? "無" : "None")]
+        items += book.trips.map {
+            ComposerChoiceItem(
+                id: $0.id,
+                title: Copy.name($0.name, $0.nameZh),
+                detail: [$0.start, $0.end].filter { !$0.isEmpty }.joined(separator: " → ")
+            )
         }
+        return ComposerChoiceSheet(
+            title: ComposerCopy.trip,
+            selectedId: tripId,
+            items: items,
+            onCancel: { pickTrip = false },
+            onSelect: { tripId = $0; pickTrip = false }
+        )
     }
 
     private var currencyChooser: some View {
-        NavigationStack {
-            List(["HKD", "USD", "CNY", "EUR", "GBP", "JPY"], id: \.self) { ccy in
-                Button(ccy) { currency = ccy; pickCurrency = false }
-            }
-            .navigationTitle(Copy.zh ? "貨幣" : "Currency")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickCurrency = false } } }
-        }
+        ComposerChoiceSheet(
+            title: Copy.zh ? "貨幣" : "Currency",
+            selectedId: currency,
+            items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+            onCancel: { pickCurrency = false },
+            onSelect: { currency = $0; pickCurrency = false }
+        )
     }
 
     private var effectiveMonth: String {
@@ -473,12 +467,13 @@ struct RegularComposerSheet: View {
         .sheet(isPresented: $pickDay) { daySheet }
         .sheet(isPresented: $pickAnchor) { anchorSheet }
         .sheet(isPresented: $pickCurrency) {
-            NavigationStack {
-                List(["HKD", "USD", "CNY", "EUR", "GBP", "JPY"], id: \.self) { ccy in
-                    Button(ccy) { currency = ccy; pickCurrency = false }
-                }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickCurrency = false } } }
-            }
+            ComposerChoiceSheet(
+                title: Copy.zh ? "貨幣" : "Currency",
+                selectedId: currency,
+                items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+                onCancel: { pickCurrency = false },
+                onSelect: { currency = $0; pickCurrency = false }
+            )
         }
         .onAppear(perform: seed)
         .onChange(of: kind) { _, _ in
@@ -525,60 +520,57 @@ struct RegularComposerSheet: View {
     }
 
     private func accountSheet(binding: Binding<String>, show: Binding<Bool>) -> some View {
-        NavigationStack {
-            List {
-                ForEach(moneyAccounts(book)) { acc in
-                    Button {
-                        binding.wrappedValue = acc.id
-                        if acc.currency != "MILES" { currency = acc.currency }
-                        show.wrappedValue = false
-                    } label: {
-                        HStack {
-                            Text(Copy.name(acc.name, acc.nameZh))
-                            Spacer()
-                            if acc.id == binding.wrappedValue { Image(systemName: "checkmark").foregroundStyle(Ink.accent) }
-                        }
-                    }
+        ComposerChoiceSheet(
+            title: ComposerCopy.account,
+            selectedId: binding.wrappedValue,
+            groups: ComposerChoiceSheet.accountGroups(from: book),
+            onCancel: { show.wrappedValue = false },
+            onSelect: { id in
+                binding.wrappedValue = id
+                if let acc = book.accounts.first(where: { $0.id == id }), acc.currency != "MILES" {
+                    currency = acc.currency
                 }
+                show.wrappedValue = false
             }
-            .navigationTitle(ComposerCopy.account)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { show.wrappedValue = false } } }
-        }
+        )
     }
 
     private var freqSheet: some View {
-        NavigationStack {
-            List {
-                Button(ComposerCopy.monthly) { frequency = "monthly"; pickFreq = false }
-                Button(ComposerCopy.quarterly) { frequency = "quarterly"; pickFreq = false }
-                Button(ComposerCopy.yearly) { frequency = "yearly"; pickFreq = false }
-                if existingWeekly || frequency == "weekly" {
-                    Button(ComposerCopy.weekly) { frequency = "weekly"; pickFreq = false }
-                }
-            }
-            .navigationTitle(ComposerCopy.frequency)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickFreq = false } } }
+        var items = [
+            ComposerChoiceItem(id: "monthly", title: ComposerCopy.monthly),
+            ComposerChoiceItem(id: "quarterly", title: ComposerCopy.quarterly),
+            ComposerChoiceItem(id: "yearly", title: ComposerCopy.yearly),
+        ]
+        if existingWeekly || frequency == "weekly" {
+            items.append(ComposerChoiceItem(id: "weekly", title: ComposerCopy.weekly))
         }
+        return ComposerChoiceSheet(
+            title: ComposerCopy.frequency,
+            selectedId: frequency,
+            items: items,
+            onCancel: { pickFreq = false },
+            onSelect: { frequency = $0; pickFreq = false }
+        )
     }
 
     private var daySheet: some View {
-        NavigationStack {
-            List(1...31, id: \.self) { d in
-                Button("\(d)") { chargedDay = "\(d)"; pickDay = false }
-            }
-            .navigationTitle(ComposerCopy.chargedDay)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickDay = false } } }
-        }
+        ComposerChoiceSheet(
+            title: ComposerCopy.chargedDay,
+            selectedId: chargedDay,
+            items: (1...31).map { ComposerChoiceItem(id: "\($0)", title: "\($0)") },
+            onCancel: { pickDay = false },
+            onSelect: { chargedDay = $0; pickDay = false }
+        )
     }
 
     private var anchorSheet: some View {
-        NavigationStack {
-            List(1...12, id: \.self) { m in
-                Button(monthName(m)) { anchorMonth = "\(m)"; pickAnchor = false }
-            }
-            .navigationTitle(ComposerCopy.chargedMonth)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { pickAnchor = false } } }
-        }
+        ComposerChoiceSheet(
+            title: ComposerCopy.chargedMonth,
+            selectedId: anchorMonth,
+            items: (1...12).map { ComposerChoiceItem(id: "\($0)", title: monthName($0)) },
+            onCancel: { pickAnchor = false },
+            onSelect: { anchorMonth = $0; pickAnchor = false }
+        )
     }
     private func monthName(_ m: Int) -> String {
         if Copy.zh { return "\(m)月" }

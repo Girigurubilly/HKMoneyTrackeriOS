@@ -325,33 +325,28 @@ private struct NextYearWizard: View {
     @State private var expense = ""
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Text(Copy.zh
-                         ? "為 \(year) 年填每月預設薪金同開支。其他收入同存款利息仍然跟排程／到期月。"
-                         : "Set monthly salary and spend defaults for \(year). Other income and deposit interest still follow schedules / maturity months.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section(Copy.zh ? "每月預設" : "Monthly defaults") {
-                    TextField(Copy.zh ? "薪金" : "Salary", text: $salary).keyboardType(.decimalPad)
-                    TextField(Copy.zh ? "開支" : "Expense", text: $expense).keyboardType(.decimalPad)
-                }
+        ComposerEditorPage(
+            title: Copy.zh ? "設定 \(year)" : "Set up \(year)",
+            onCancel: { dismiss() },
+            onSave: { onApply(PadMath.resolve(salary), PadMath.resolve(expense)) }
+        ) {
+            Text(Copy.zh
+                 ? "為 \(year) 年填每月預設薪金同開支。其他收入同存款利息仍然跟排程／到期月。"
+                 : "Set monthly salary and spend defaults for \(year). Other income and deposit interest still follow schedules / maturity months.")
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+            ComposerLabeledRow(label: Copy.zh ? "薪金" : "Salary") {
+                TextField("0", text: $salary).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
             }
-            .navigationTitle(Copy.zh ? "設定 \(year)" : "Set up \(year)")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Copy.zh ? "套用全年" : "Apply year") {
-                        onApply(PadMath.resolve(salary), PadMath.resolve(expense))
-                    }
-                }
+            ComposerLabeledRow(label: Copy.zh ? "開支" : "Expense") {
+                TextField("0", text: $expense).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
             }
-            .onAppear {
-                salary = initialSalary > 0 ? String(format: "%g", initialSalary) : ""
-                expense = initialExpense > 0 ? String(format: "%g", initialExpense) : ""
-            }
+        }
+        .onAppear {
+            salary = initialSalary > 0 ? String(format: "%g", initialSalary) : ""
+            expense = initialExpense > 0 ? String(format: "%g", initialExpense) : ""
         }
     }
 }
@@ -362,23 +357,23 @@ private struct YearlyCellEditor: View {
     var onCancel: () -> Void
     @State private var value: String = ""
     var body: some View {
-        NavigationStack {
-            Form {
-                TextField(label, text: $value).keyboardType(.decimalPad)
-                if cell.field == "other" {
-                    Text(Copy.zh ? "未來月份「其他」通常跟固定收支；改咗會寫入年度計劃。" : "Future “other” usually follows regulars; editing writes the yearly plan cell.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
+        ComposerEditorPage(
+            title: Copy.zh ? "編輯格子" : "Edit cell",
+            onCancel: onCancel,
+            onSave: { onSave(PadMath.resolve(value)) }
+        ) {
+            ComposerLabeledRow(label: label) {
+                TextField("0", text: $value).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
             }
-            .navigationTitle(Copy.zh ? "編輯格子" : "Edit cell")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel", action: onCancel) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(Copy.zh ? "儲存" : "Save") { onSave(PadMath.resolve(value)) }
-                }
+            if cell.field == "other" {
+                Text(Copy.zh ? "未來月份「其他」通常跟固定收支；改咗會寫入年度計劃。" : "Future “other” usually follows regulars; editing writes the yearly plan cell.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
-            .onAppear { value = cell.value }
         }
+        .onAppear { value = cell.value }
     }
     private var label: String {
         switch cell.field {

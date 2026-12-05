@@ -88,23 +88,22 @@ struct TravelHubView: View {
             TripPlannerInboxSheet()
         }
         .sheet(isPresented: $showBudgetEditor) {
-            NavigationStack {
-                Form {
-                    TextField(Copy.zh ? "年度旅費預算（港元）" : "Annual travel budget (HKD)", text: $budgetText)
-                        .keyboardType(.decimalPad)
-                    Text(Copy.zh ? "填 0 即改為跟各旅程預算合計。" : "Set 0 to fall back to the sum of trip budgets.")
-                        .font(.footnote).foregroundStyle(.secondary)
+            ComposerEditorPage(
+                title: Copy.zh ? "年度預算" : "Annual budget",
+                onCancel: { showBudgetEditor = false },
+                onSave: {
+                    book.annualTravelBudget = PadMath.resolve(budgetText)
+                    showBudgetEditor = false
                 }
-                .navigationTitle(Copy.zh ? "年度預算" : "Annual budget")
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { showBudgetEditor = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(Copy.zh ? "儲存" : "Save") {
-                            book.annualTravelBudget = PadMath.resolve(budgetText)
-                            showBudgetEditor = false
-                        }
-                    }
+            ) {
+                ComposerLabeledRow(label: Copy.zh ? "年度旅費預算（港元）" : "Annual travel budget (HKD)") {
+                    TextField("0", text: $budgetText).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
                 }
+                Text(Copy.zh ? "填 0 即改為跟各旅程預算合計。" : "Set 0 to fall back to the sum of trip budgets.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 8)
             }
         }
     }
@@ -442,53 +441,117 @@ struct TripEditorView: View {
     @State private var milesTarget = ""
     @State private var plannerId = ""
     @State private var plannerTitle = ""
+    @State private var pickStatus = false
 
     var body: some View {
         let _ = book.localeTick
-        NavigationStack {
-            Form {
-                Section(Copy.zh ? "基本" : "Basics") {
-                    TextField(Copy.zh ? "名稱（英文）" : "Name (EN)", text: $name)
-                    TextField(Copy.zh ? "名稱（中文）" : "Name (ZH)", text: $nameZh)
-                    TextField(Copy.zh ? "目的地" : "Destination", text: $destination)
-                    TextField(Copy.zh ? "開始 yyyy-MM-dd" : "Start yyyy-MM-dd", text: $start)
-                        .textInputAutocapitalization(.never)
-                    TextField(Copy.zh ? "結束 yyyy-MM-dd" : "End yyyy-MM-dd", text: $end)
-                        .textInputAutocapitalization(.never)
-                    Picker(Copy.zh ? "狀態" : "Status", selection: $status) {
-                        Text(Copy.zh ? "計劃中" : "Planning").tag("planning")
-                        Text(Copy.zh ? "已訂" : "Booked").tag("booked")
-                        Text(Copy.zh ? "已完" : "Completed").tag("completed")
-                        Text(Copy.zh ? "已取消" : "Cancelled").tag("cancelled")
-                    }
-                }
-                Section(Copy.zh ? "預算" : "Budget") {
-                    TextField(Copy.zh ? "現金預算（港元）" : "Cash budget (HKD)", text: $cashBudget).keyboardType(.decimalPad)
-                    TextField(Copy.zh ? "里數目標" : "Miles target", text: $milesTarget).keyboardType(.decimalPad)
-                }
-                Section(Copy.zh ? "TripPlanner（可選）" : "TripPlanner (optional)") {
-                    TextField("plannerId", text: $plannerId).textInputAutocapitalization(.never)
-                    TextField(Copy.zh ? "計劃標題" : "Planner title", text: $plannerTitle)
-                    Text(Copy.zh
-                         ? "唔會喺 App 入面開網頁或 GitHub；只儲存參考 ID。"
-                         : "The app does not open the web or GitHub; this only stores a reference id.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                if tripId != nil {
-                    Section {
-                        Button(Copy.zh ? "刪除旅程" : "Delete trip", role: .destructive) {
-                            if let tripId { book.deleteTrip(tripId) }
-                            dismiss()
-                        }
+        ComposerEditorPage(
+            title: tripId == nil ? (Copy.zh ? "新增旅程" : "New trip") : (Copy.zh ? "編輯旅程" : "Edit trip"),
+            onCancel: { dismiss() },
+            onSave: save
+        ) {
+            Text(Copy.zh ? "基本" : "Basics")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 6)
+            ComposerLabeledRow(label: Copy.zh ? "名稱（英文）" : "Name (EN)") {
+                TextField("", text: $name).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "名稱（中文）" : "Name (ZH)") {
+                TextField("", text: $nameZh).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "目的地" : "Destination") {
+                TextField("", text: $destination).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "開始" : "Start") {
+                TextField("yyyy-MM-dd", text: $start)
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "結束" : "End") {
+                TextField("yyyy-MM-dd", text: $end)
+                    .textInputAutocapitalization(.never)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(Ink.accent)
+            }
+            Button { pickStatus = true } label: {
+                ComposerLabeledRow(label: Copy.zh ? "狀態" : "Status") {
+                    HStack(spacing: 4) {
+                        Text(statusLabel).foregroundStyle(Ink.foreground)
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
                     }
                 }
             }
-            .navigationTitle(tripId == nil ? (Copy.zh ? "新增旅程" : "New trip") : (Copy.zh ? "編輯旅程" : "Edit trip"))
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "取消" : "Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button(Copy.zh ? "儲存" : "Save") { save() } }
+            .buttonStyle(PressStyle())
+
+            Text(Copy.zh ? "預算" : "Budget")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+            ComposerLabeledRow(label: Copy.zh ? "現金預算（港元）" : "Cash budget (HKD)") {
+                TextField("0", text: $cashBudget).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
             }
-            .onAppear(perform: load)
+
+            Text(Copy.zh ? "TripPlanner（可選）" : "TripPlanner (optional)")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+            ComposerLabeledRow(label: "plannerId") {
+                TextField("", text: $plannerId).textInputAutocapitalization(.never).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            ComposerLabeledRow(label: Copy.zh ? "計劃標題" : "Planner title") {
+                TextField("", text: $plannerTitle).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
+            }
+            Text(Copy.zh
+                 ? "唔會喺 App 入面開網頁或 GitHub；只儲存參考 ID。"
+                 : "The app does not open the web or GitHub; this only stores a reference id.")
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+
+            if tripId != nil {
+                Button(Copy.zh ? "刪除旅程" : "Delete trip", role: .destructive) {
+                    if let tripId { book.deleteTrip(tripId) }
+                    dismiss()
+                }
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Ink.expense)
+                .frame(maxWidth: .infinity)
+                .frame(height: 48)
+                .padding(.top, 16)
+            }
+        }
+        .sheet(isPresented: $pickStatus) {
+            ComposerChoiceSheet(
+                title: Copy.zh ? "狀態" : "Status",
+                selectedId: status,
+                items: [
+                    ComposerChoiceItem(id: "planning", title: Copy.zh ? "計劃中" : "Planning"),
+                    ComposerChoiceItem(id: "booked", title: Copy.zh ? "已訂" : "Booked"),
+                    ComposerChoiceItem(id: "completed", title: Copy.zh ? "已完" : "Completed"),
+                    ComposerChoiceItem(id: "cancelled", title: Copy.zh ? "已取消" : "Cancelled"),
+                ],
+                onCancel: { pickStatus = false },
+                onSelect: { status = $0; pickStatus = false }
+            )
+        }
+        .onAppear(perform: load)
+    }
+
+    private var statusLabel: String {
+        switch status {
+        case "booked": return Copy.zh ? "已訂" : "Booked"
+        case "completed": return Copy.zh ? "已完" : "Completed"
+        case "cancelled": return Copy.zh ? "已取消" : "Cancelled"
+        default: return Copy.zh ? "計劃中" : "Planning"
         }
     }
 

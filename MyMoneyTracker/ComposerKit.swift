@@ -533,22 +533,21 @@ struct CategoryPickPage: View {
         }
         .background(Ink.background)
         .sheet(isPresented: $addingRoot) {
-            NavigationStack {
-                Form {
-                    TextField(Copy.zh ? "分類名稱" : "Category name", text: $newName)
+            ComposerEditorPage(
+                title: ComposerCopy.addRoot,
+                onCancel: { addingRoot = false; newName = "" },
+                onSave: {
+                    let name = newName.trimmingCharacters(in: .whitespaces)
+                    guard !name.isEmpty else { return }
+                    book.saveCategory(id: nil, name: name, kind: kind, parentId: "", icon: "")
+                    newName = ""
+                    addingRoot = false
                 }
-                .navigationTitle(ComposerCopy.addRoot)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button(ComposerCopy.cancel) { addingRoot = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(ComposerCopy.save) {
-                            let name = newName.trimmingCharacters(in: .whitespaces)
-                            guard !name.isEmpty else { return }
-                            book.saveCategory(id: nil, name: name, kind: kind, parentId: "", icon: "")
-                            newName = ""
-                            addingRoot = false
-                        }
-                    }
+            ) {
+                ComposerLabeledRow(label: Copy.zh ? "分類名稱" : "Category name") {
+                    TextField("", text: $newName)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(Ink.accent)
                 }
             }
         }
@@ -600,5 +599,164 @@ func moneyAccounts(_ book: Book, kid: Bool = false) -> [Account] {
             return ["cash", "current", "savings", "credit", "foreign"].contains(acc.type) || acc.group == "cash" || acc.group == "credit"
         }
         return true
+    }
+}
+
+
+/// One selectable row in a composer choice sheet (web AccountPicker / option lists).
+struct ComposerChoiceItem: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var detail: String? = nil
+}
+
+struct ComposerChoiceGroup: Identifiable, Equatable {
+    var id: String
+    var title: String
+    var items: [ComposerChoiceItem]
+}
+
+/// Full-page chooser matching web `AccountPicker` — not a stock SwiftUI List.
+struct ComposerChoiceSheet: View {
+    var title: String
+    var selectedId: String
+    var groups: [ComposerChoiceGroup]
+    var onCancel: () -> Void
+    var onSelect: (String) -> Void
+
+    init(title: String, selectedId: String, groups: [ComposerChoiceGroup], onCancel: @escaping () -> Void, onSelect: @escaping (String) -> Void) {
+        self.title = title
+        self.selectedId = selectedId
+        self.groups = groups
+        self.onCancel = onCancel
+        self.onSelect = onSelect
+    }
+
+    init(title: String, selectedId: String, items: [ComposerChoiceItem], onCancel: @escaping () -> Void, onSelect: @escaping (String) -> Void) {
+        self.title = title
+        self.selectedId = selectedId
+        self.groups = [ComposerChoiceGroup(id: "all", title: "", items: items)]
+        self.onCancel = onCancel
+        self.onSelect = onSelect
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ComposerHeaderBar(title: title, onCancel: onCancel)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(groups) { group in
+                        if !group.title.isEmpty {
+                            Text(group.title)
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(Ink.muted)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 16)
+                                .padding(.bottom, 4)
+                        }
+                        ForEach(group.items) { item in
+                            Button {
+                                onSelect(item.id)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(item.title)
+                                            .font(.system(size: 15, weight: .medium))
+                                            .foregroundStyle(Ink.foreground)
+                                            .lineLimit(1)
+                                        if let detail = item.detail, !detail.isEmpty {
+                                            Text(detail)
+                                                .font(.system(size: 12))
+                                                .foregroundStyle(Ink.muted)
+                                                .lineLimit(1)
+                                        }
+                                    }
+                                    Spacer(minLength: 8)
+                                    if item.id == selectedId {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 14, weight: .semibold))
+                                            .foregroundStyle(Ink.accent)
+                                    }
+                                }
+                                .padding(.horizontal, 20)
+                                .frame(minHeight: 48)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(PressStyle())
+                            Ink.line.frame(height: 1).padding(.leading, 20)
+                        }
+                    }
+                }
+                .padding(.bottom, 32)
+            }
+        }
+        .background(Ink.background.ignoresSafeArea())
+    }
+}
+
+/// Label + trailing control row used in composer-style editors (web border-b rows).
+struct ComposerLabeledRow<Trailing: View>: View {
+    var label: String
+    @ViewBuilder var trailing: () -> Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(label)
+                .font(.system(size: 15))
+                .foregroundStyle(Ink.muted)
+            Spacer(minLength: 8)
+            trailing()
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+        .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+    }
+}
+
+struct ComposerEditorPage<Content: View>: View {
+    var title: String
+    var onCancel: () -> Void
+    var onSave: (() -> Void)?
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ComposerHeaderBar(title: title, onCancel: onCancel, onSave: onSave)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    content()
+                }
+                .padding(.bottom, 32)
+            }
+        }
+        .background(Ink.background.ignoresSafeArea())
+    }
+}
+
+extension ComposerChoiceSheet {
+    /// Money accounts grouped like web AccountPicker (loyalty/miles omitted).
+    static func accountGroups(from book: Book, includeHidden: Bool = false) -> [ComposerChoiceGroup] {
+        let accounts = book.accounts.filter {
+            (includeHidden || !$0.hidden)
+                && $0.type != "miles"
+                && $0.currency != "MILES"
+        }
+        var out: [ComposerChoiceGroup] = []
+        for group in Copy.groups where group != "loyalty" {
+            let rows = accounts.filter { Copy.groupFor($0.type) == group }.sorted { $0.sortOrder < $1.sortOrder }
+            guard !rows.isEmpty else { continue }
+            out.append(ComposerChoiceGroup(
+                id: group,
+                title: Copy.groupTitle(group),
+                items: rows.map {
+                    ComposerChoiceItem(
+                        id: $0.id,
+                        title: Copy.name($0.name, $0.nameZh),
+                        detail: $0.currency == "HKD" ? nil : $0.currency
+                    )
+                }
+            ))
+        }
+        return out
     }
 }
