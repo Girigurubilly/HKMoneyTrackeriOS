@@ -108,25 +108,39 @@ struct PostAdhocSheet: View {
         let today = TodayPage.dayKey(Date())
         let trip = RawDict.text(row["tripId"])
         let note = titleName
-        book.addTransaction(
-            type: "expense",
-            amount: amt,
-            accountId: accountId,
-            toAccountId: "",
-            categoryId: RawDict.text(row["categoryId"]),
-            date: today,
-            note: note,
-            tripId: trip,
-            adhoc: true,
-            planned: false,
-            currency: currency
-        )
-        var paid = row
-        paid["amount"] = amt
-        paid["currency"] = currency
-        paid["accountId"] = accountId
-        paid["paidOn"] = today
-        book.saveRow("adhocBudgets", paid)
+        let cat = RawDict.text(row["categoryId"])
+        let aid = RawDict.text(row["id"])
+        let linked = book.linkedTxnId(forAdhocId: aid)
+        if !linked.isEmpty, book.transactions.contains(where: { $0.id == linked }) {
+            // Already has a paired expense — mark paid, keep the one link (no second txn).
+            book.updateTransaction(
+                linked,
+                amount: amt,
+                date: today,
+                note: note,
+                categoryId: cat,
+                accountId: accountId,
+                currency: currency,
+                tripId: trip,
+                planned: false,
+                adhoc: true
+            )
+        } else {
+            book.addTransaction(
+                type: "expense",
+                amount: amt,
+                accountId: accountId,
+                toAccountId: "",
+                categoryId: cat,
+                date: today,
+                note: note,
+                tripId: trip,
+                adhoc: true,
+                planned: false,
+                currency: currency,
+                linkAdhocId: aid
+            )
+        }
         dismiss()
     }
 }

@@ -135,7 +135,7 @@ struct AdhocComposerSheet: View {
                         }
                     }
                     Button(role: .destructive) {
-                        if let id = rowId { book.deleteRow("adhocBudgets", id) }
+                        if let id = rowId { book.deleteAdhocBudget(id) }
                         dismiss()
                     } label: {
                         Text(ComposerCopy.delete)
@@ -307,9 +307,8 @@ struct AdhocComposerSheet: View {
         else { row["tripId"] = tripId }
         book.saveRow("adhocBudgets", row)
         if isNew, postNow, iso == today {
-            // addTransaction+syncAdhocBudget reuses this row via amount+date+label match
-            // (and sets paidOn + adhocId link); avoid a second unpaid twin.
-            let txnId = book.addTransaction(
+            // Link this existing one-off to a new expense (no twin row).
+            book.addTransaction(
                 type: "expense",
                 amount: amt,
                 accountId: accountId,
@@ -321,9 +320,22 @@ struct AdhocComposerSheet: View {
                 adhoc: true,
                 planned: false,
                 currency: currency,
-                time: time
+                time: time,
+                linkAdhocId: id
             )
-            _ = txnId
+        } else if !isNew {
+            let paid = !RawDict.text(row["paidOn"]).isEmpty || (postNow && iso == today)
+            book.syncLinkedTxnFromAdhoc(
+                adhocId: id,
+                label: n,
+                amount: amt,
+                currency: currency,
+                date: iso,
+                categoryId: categoryId,
+                accountId: accountId,
+                tripId: tripId,
+                paid: paid
+            )
         }
         dismiss()
     }
@@ -343,7 +355,7 @@ struct AdhocComposerSheet: View {
             "currency": currency.isEmpty ? RawDict.text(row["currency"], "HKD") : currency,
             "categoryId": categoryId.isEmpty ? RawDict.text(row["categoryId"]) : categoryId,
         ] as [String: Any])
-        book.deleteRow("adhocBudgets", id)
+        book.deleteAdhocBudget(id)
         dismiss()
     }
 

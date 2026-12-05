@@ -156,6 +156,7 @@ struct TodayPage: View {
 
     var body: some View {
         let _ = book.localeTick
+        let _ = book.bagTick
         let spent = book.spent(in: month)
         let income = book.income(in: month)
         let cap = book.monthCap
@@ -1574,6 +1575,7 @@ struct BudgetPage: View {
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
     var body: some View {
         let _ = book.localeTick
+        let _ = book.bagTick
         let spent = book.spent(in: month)
         let cap = book.monthCap
         let actuals = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
@@ -1844,7 +1846,8 @@ struct BudgetPage: View {
                 if !d.isEmpty { return d }
                 return RawDict.text(row["month"])
             }()
-            return when.hasPrefix(month) && row["paidOn"] == nil
+            // Web AdhocBlock: all month rows, paid and unpaid (paid shows 已入帳 badge).
+            return when.hasPrefix(month)
         }
         let travelRows = monthRows.filter { book.isTravelAdhoc($0) }
         let otherRows = monthRows.filter { !book.isTravelAdhoc($0) }
@@ -1902,6 +1905,7 @@ struct BudgetPage: View {
             ForEach(Array(rows.prefix(8).enumerated()), id: \.offset) { index, row in
                 if index > 0 { Hairline() }
                 let id = RawDict.text(row["id"])
+                let paid = !RawDict.text(row["paidOn"]).isEmpty
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
                         editAdhocMonth = RawDict.adhocMonth(of: row)
@@ -1917,34 +1921,44 @@ struct BudgetPage: View {
                         }
                     }
                     .buttonStyle(PressStyle())
-                    HStack(spacing: 8) {
-                        Button {
-                            postAdhoc = BagDictPick(id: id, row: row)
-                        } label: {
-                            Text(Copy.zh ? "入帳" : "Post")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(Ink.accent)
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .background(Ink.accent.opacity(0.12))
-                                .clipShape(Capsule())
-                        }
-                        .buttonStyle(PressStyle())
-                        if !travel {
+                    if paid {
+                        Text(Copy.zh ? "已入帳" : "Charged")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Ink.income)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Ink.income.opacity(0.12))
+                            .clipShape(Capsule())
+                    } else {
+                        HStack(spacing: 8) {
                             Button {
-                                moveAdhocToWishlist(row)
+                                postAdhoc = BagDictPick(id: id, row: row)
                             } label: {
-                                Text(Copy.zh ? "願望清單" : "Wishlist")
+                                Text(Copy.zh ? "入帳" : "Post")
                                     .font(.system(size: 12, weight: .semibold))
-                                    .foregroundStyle(Ink.foreground)
+                                    .foregroundStyle(Ink.accent)
                                     .padding(.horizontal, 12)
                                     .frame(height: 32)
-                                    .background(Ink.elevated)
+                                    .background(Ink.accent.opacity(0.12))
                                     .clipShape(Capsule())
                             }
                             .buttonStyle(PressStyle())
+                            if !travel {
+                                Button {
+                                    moveAdhocToWishlist(row)
+                                } label: {
+                                    Text(Copy.zh ? "願望清單" : "Wishlist")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(Ink.foreground)
+                                        .padding(.horizontal, 12)
+                                        .frame(height: 32)
+                                        .background(Ink.elevated)
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(PressStyle())
+                            }
+                            Spacer(minLength: 0)
                         }
-                        Spacer(minLength: 0)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -1970,7 +1984,7 @@ struct BudgetPage: View {
         let cat = RawDict.text(row["categoryId"])
         if !cat.isEmpty { wish["categoryId"] = cat }
         book.saveRow("wishlist", wish)
-        book.deleteRow("adhocBudgets", id)
+        book.deleteAdhocBudget(id)
     }
 
     private func foldHead(_ title: String, collapsed: Bool, toggle: @escaping () -> Void, more: (() -> Void)?, add: @escaping () -> Void) -> some View {
@@ -2251,8 +2265,8 @@ struct BudgetPage: View {
                         if !d.isEmpty { return d }
                         return RawDict.text(dict["month"])
                     }()
-                    // Budget preview: this month, not yet paid (match web AdhocBlock)
-                    guard when.hasPrefix(month), dict["paidOn"] == nil else { return nil }
+                    // Budget preview: this month, paid and unpaid (match web AdhocBlock)
+                    guard when.hasPrefix(month) else { return nil }
                     let title = Copy.name(RawDict.text(dict["label"]), RawDict.text(dict["labelZh"]))
                     let ccy = RawDict.text(dict["currency"], "HKD")
                     let detail = Copy.money(RawDict.number(dict["amount"]), ccy.isEmpty ? "HKD" : ccy) + " · " + when

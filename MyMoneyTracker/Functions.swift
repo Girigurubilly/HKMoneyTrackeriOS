@@ -411,7 +411,7 @@ struct AdhocBoard: View {
             "currency": text(row["currency"]).isEmpty ? "HKD" : text(row["currency"]),
             "categoryId": text(row["categoryId"]),
         ] as [String: Any])
-        book.deleteRow("adhocBudgets", id)
+        book.deleteAdhocBudget(id)
     }
     private func when(_ row: [String: Any]) -> String {
         let date = text(row["date"])
