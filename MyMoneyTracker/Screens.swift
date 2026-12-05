@@ -262,8 +262,7 @@ struct TodayPage: View {
                 Text(showSummary ? (Copy.zh ? "隱藏本月摘要" : "Hide month summary") : (Copy.zh ? "顯示本月摘要" : "Show month summary"))
                 Image(systemName: "chevron.down").rotationEffect(.degrees(showSummary ? 180 : 0))
             }
-            .font(.system(size: 12, weight: .bold))
-            .textCase(.uppercase)
+            .font(.system(size: 14, weight: .medium))
             .foregroundStyle(Ink.accent)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 44)
@@ -273,15 +272,20 @@ struct TodayPage: View {
             summaryCard(income: income, spent: spent)
             if thisMonth {
                 summaryCard(rows: budgetRows(spent: spent, cap: cap))
+                Text(Copy.zh ? "幫你控制節奏嘅參考數，唔係現金結餘。" : "A guide to pace yourself — not your cash balance.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.faint)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 4)
             }
         }
         if thisMonth {
+            // Web SectionLabel — muted, not uppercase (EN title overflowed).
             Text(Copy.zh ? "本月預算" : "This month’s budget")
-                .font(.system(size: 15, weight: .heavy))
-                .textCase(.uppercase)
-                .foregroundStyle(Ink.accent)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Ink.muted)
                 .padding(.horizontal, 20)
-                .padding(.top, 8)
+                .padding(.top, 12)
             goalRow(spent: spent, cap: cap)
                 .padding(.horizontal, 16)
                 .padding(.top, 8)
@@ -353,14 +357,19 @@ struct TodayPage: View {
     }
 
     private func budgetRows(spent: Double, cap: Double) -> [(String, String)] {
+        // Web today.tsx: remaining (+ noCapSet), daily when capped, always remainingDisc.
         let a = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
-        var rows = [(Copy.zh ? "本月尚可花" : "Left to spend", cap > 0 ? Copy.money(a.remaining, "HKD") : "—")]
+        let leftLabel = cap > 0
+            ? (Copy.zh ? "本月尚可花" : "Left to spend")
+            : (Copy.zh ? "本月尚可花 · 未設本月上限" : "Left to spend · No monthly cap set")
+        var rows: [(String, String)] = [(leftLabel, cap > 0 ? Copy.money(a.remaining, "HKD") : "—")]
         if cap > 0, a.daysRemaining > 0 {
-            rows.append((Copy.zh ? "每日尚可花 · 尚餘 \(a.daysRemaining) 日" : "Per day left · \(a.daysRemaining) days left", Copy.money(max(0, a.dailyAllowed), "HKD")))
+            rows.append((
+                Copy.zh ? "每日尚可花 · 尚餘 \(a.daysRemaining) 日" : "Per day left · \(a.daysRemaining) days left",
+                Copy.money(max(0, a.dailyAllowed), "HKD")
+            ))
         }
-        if a.hold > 0 {
-            rows.append((Copy.zh ? "已預留" : "Reserved", Copy.money(a.hold, "HKD")))
-        }
+        rows.append((Copy.zh ? "預計仲會使" : "Still expected to spend", Copy.money(a.remainingDisc, "HKD")))
         return rows
     }
 
@@ -514,54 +523,125 @@ struct TodayPage: View {
     }
 
     private func tripCard(_ trip: Trip) -> some View {
+        // Web ActiveTripCard — chip, date range · day index, spent today/total, budget left/over.
         let split = book.tripMoneySplit(for: trip.id)
-        let used = TripsCalc.budgetUsed(spent: split.total, budget: trip.cashBudget)
-        let daySpend = book.transactions.filter { !$0.planned && book.tripId(of: $0.id) == trip.id && $0.date == day && $0.type == "expense" }
-            .reduce(0.0) { $0 + book.toHKD($1.amount, $1.currency) }
-        let dayIndex = tripDayIndex(trip)
-        let ratio = trip.cashBudget > 0 ? min(1, split.paid / trip.cashBudget) : 0
-        let reservedRatio = trip.cashBudget > 0 ? min(1, max(0, split.total - split.paid) / trip.cashBudget) : 0
+        let budget = max(0, trip.cashBudget)
+        let used = TripsCalc.budgetUsed(spent: split.total, budget: budget)
+        let hasBudget = budget > 0
+        let over = hasBudget && split.total > budget
+        let tone: Color = over ? Ink.expense : (hasBudget && used.pct > 0.9 ? Ink.watch : Ink.income)
+        let pct = Int((used.pct * 100).rounded())
+        let daySpend = book.transactions.filter {
+            !$0.planned && book.tripId(of: $0.id) == trip.id && $0.date == day && $0.type == "expense"
+        }
+        .reduce(0.0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let idx = TripsCalc.dayIndex(start: trip.start, end: trip.end, iso: day)
+        let todayKey = Self.dayKey(Date())
+        let dayLabel: String = {
+            if day == todayKey { return Copy.zh ? "今日花費" : "Spent today" }
+            return Copy.zh ? "\(Copy.mdLabel(day)) 花費" : "Spent \(Copy.mdLabel(day))"
+        }()
+        let budgetLine: String = {
+            if !hasBudget { return Copy.zh ? "未設旅程預算" : "No trip budget set" }
+            let amount = Copy.money(abs(used.remaining), "HKD")
+            let top = Copy.money(budget, "HKD")
+            if over {
+                return Copy.zh ? "預算 \(top)，超出 \(amount)" : "\(amount) over \(top)"
+            }
+            return Copy.zh ? "預算 \(top)，尚餘 \(amount)" : "\(amount) left of \(top)"
+        }()
+        let scheduledExtra = split.scheduled > 0
+            ? (Copy.zh ? " · 另有 \(Copy.money(split.scheduled, "HKD")) 已排程" : " · +\(Copy.money(split.scheduled, "HKD")) scheduled")
+            : ""
         return NavigationLink {
             TripDetailView(tripId: trip.id)
         } label: {
-            Card {
-                HStack(spacing: 12) {
-                    Ring(paid: ratio, extra: reservedRatio, size: 44, stroke: 4, tone: Ink.income)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(Copy.name(trip.name, trip.nameZh)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.foreground)
-                            Text(Copy.zh ? "出發中" : "On trip")
-                                .font(.system(size: 10, weight: .semibold))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(Color(red: 0.89, green: 0.97, blue: 0.91))
-                                .foregroundStyle(Ink.income)
+                        HStack(alignment: .center, spacing: 6) {
+                            Text(Copy.name(trip.name, trip.nameZh))
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(Ink.foreground)
+                                .lineLimit(2)
+                            Text(Copy.zh ? "進行中" : "On trip")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(Ink.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Ink.accentSoft)
                                 .clipShape(Capsule())
                         }
-                        if let dayIndex {
-                            Text((Copy.zh ? "第 \(dayIndex.0) / \(dayIndex.1) 日" : "Day \(dayIndex.0) of \(dayIndex.1)"))
-                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.accent)
-                        }
-                        Text([trip.destination, "\(trip.start) – \(trip.end)"].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        Text((Copy.zh ? "當日 " : "Today ") + Copy.money(daySpend, "HKD") + " · " + (Copy.zh ? "已付 " : "Paid ") + Copy.money(split.paid, "HKD") + " · " + (Copy.zh ? "尚餘 " : "Left ") + Copy.money(max(0, used.remaining), "HKD"))
-                            .font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text(
+                            "\(Copy.dateRangeLabel(start: trip.start, end: trip.end)) · "
+                            + (Copy.zh ? "第 \(idx.day) 日／共 \(idx.total) 日" : "Day \(idx.day) of \(idx.total)")
+                        )
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                        .lineLimit(1)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Ink.faint)
+                        .padding(.top, 4)
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+
+                HStack(alignment: .center, spacing: 14) {
+                    ZStack {
+                        Ring(
+                            paid: hasBudget ? split.paid / budget : 0,
+                            extra: hasBudget ? split.scheduled / budget : 0,
+                            size: 64,
+                            stroke: 5,
+                            tone: tone
+                        )
+                        Text(hasBudget ? "\(pct)%" : "—")
+                            .font(.system(size: 12, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(over ? Ink.expense : (hasBudget ? Ink.foreground : Ink.faint))
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .top, spacing: 12) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(dayLabel)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Ink.muted)
+                                    .lineLimit(1)
+                                Text(Copy.money(daySpend, "HKD"))
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Ink.foreground)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Copy.zh ? "旅程已花" : "Spent so far")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Ink.muted)
+                                    .lineLimit(1)
+                                Text(Copy.money(split.paid, "HKD"))
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Ink.foreground)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        Text(budgetLine + scheduledExtra)
+                            .font(.system(size: 12))
+                            .foregroundStyle(over ? Ink.expense : Ink.muted)
+                            .lineLimit(2)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 16)
         }
         .buttonStyle(PressStyle())
-    }
-
-    private func tripDayIndex(_ trip: Trip) -> (Int, Int)? {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
-        guard let start = f.date(from: trip.start), let end = f.date(from: trip.end), let cur = f.date(from: day) else { return nil }
-        let cal = Calendar.current
-        let total = max(1, (cal.dateComponents([.day], from: start, to: end).day ?? 0) + 1)
-        let idx = max(1, min(total, (cal.dateComponents([.day], from: start, to: cur).day ?? 0) + 1))
-        return (idx, total)
     }
 
     private var tripsOnSelectedDay: [Trip] {
@@ -628,13 +708,7 @@ struct TodayPage: View {
         }
         return rows.sorted { $0.date < $1.date }
     }
-    private var monthTitle: String {
-        let parts = month.split(separator: "-")
-        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return month }
-        if Copy.zh { return "\(y)年\(m)月" }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US")
-        return "\(f.monthSymbols[m - 1]) \(y)"
-    }
+    private var monthTitle: String { Copy.monthTitle(month) }
     private func shift(_ delta: Int) {
         var c = DateComponents(); c.year = Int(month.prefix(4)); c.month = Int(month.suffix(2)); c.day = 1
         let cal = Calendar.current
@@ -2423,13 +2497,7 @@ struct BudgetPage: View {
         ids.swapAt(i, j)
         book.reorderBudgets(ids)
     }
-    private var monthTitle: String {
-        let parts = month.split(separator: "-")
-        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return month }
-        if Copy.zh { return "\(y)年\(m)月" }
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US")
-        return "\(f.monthSymbols[m - 1]) \(y)"
-    }
+    private var monthTitle: String { Copy.monthTitle(month) }
     private func daysLeft() -> Int {
         let cal = Calendar.current
         let today = Date()

@@ -104,6 +104,48 @@ enum Copy {
         return f.string(from: NSNumber(value: ratio)) ?? "—"
     }
 
+    /// Web `monthTitle` — zh `12月 2026`, en short month `Dec 2026` (not full "December").
+    static func monthTitle(_ month: String) -> String {
+        let parts = month.split(separator: "-").compactMap { Int($0) }
+        guard parts.count >= 2, (1...12).contains(parts[1]) else { return month }
+        let y = parts[0]
+        let m = parts[1]
+        if zh { return "\(m)月 \(y)" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_HK")
+        f.dateFormat = "MMM yyyy"
+        var c = DateComponents()
+        c.year = y
+        c.month = m
+        c.day = 1
+        guard let date = Calendar(identifier: .gregorian).date(from: c) else { return month }
+        return f.string(from: date)
+    }
+
+    /// Web `dateRangeLabel`.
+    static func dateRangeLabel(start: String, end: String) -> String {
+        func parts(_ iso: String) -> (Int, Int, Int)? {
+            let p = iso.split(separator: "-").compactMap { Int($0) }
+            guard p.count >= 3 else { return nil }
+            return (p[0], p[1], p[2])
+        }
+        guard let s = parts(start), let e = parts(end) else { return "\(start) → \(end)" }
+        if zh {
+            if s.0 == e.0 { return "\(s.1)月\(s.2)日 → \(e.1)月\(e.2)日" }
+            return "\(s.0)年\(s.1)月\(s.2)日 → \(e.0)年\(e.1)月\(e.2)日"
+        }
+        if s.0 == e.0 { return "\(s.2)/\(s.1) → \(e.2)/\(e.1)" }
+        return "\(s.2)/\(s.1)/\(s.0) → \(e.2)/\(e.1)/\(e.0)"
+    }
+
+    /// Web `mdLabel`.
+    static func mdLabel(_ iso: String) -> String {
+        let p = iso.split(separator: "-").compactMap { Int($0) }
+        guard p.count >= 3 else { return iso }
+        if zh { return "\(p[1])月 \(p[2])" }
+        return "\(p[1])/\(p[2])"
+    }
+
     // Shared bilingual labels for medium-gap screens
     static var appearance: String { zh ? "外觀" : "Appearance" }
     static var appearanceHint: String { zh ? "主題、字級、桌布同導覽圖示會套用成個 App。" : "Theme, type size, wallpaper and nav icons apply across the app." }
