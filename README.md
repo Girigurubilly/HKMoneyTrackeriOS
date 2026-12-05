@@ -19,3 +19,14 @@ iPhone / iPhone Duo 原生殼。畫面係而家嘅 HK Life Money 網頁（https:
 第一次要有網絡。開過一次之後，冇訊號都會用部機入面嗰份。
 
 帳本係裝喺 App 度，同 Safari 嘅「加到主畫面」係分開兩份。
+
+## iCloud
+
+備份會寫入 iCloud Drive 嘅 MoneyTracker / ledger.json。成功之後，喺「檔案」App → iCloud Drive → MoneyTracker 應該見到。
+
+1. 設定 → 你的名字 → iCloud → 打開 iCloud Drive。
+2. Xcode → target MyMoneyTracker → Signing & Capabilities → + Capability → iCloud → 勾 **iCloud Documents**。容器要係 `iCloud.hk.giriguru.mymoneytracker`。
+3. 要付費 Apple Developer Program。免費 Personal Team 用不了 iCloud。
+4. 重新 Run。
+
+如果備份頁話未有權限，就係上面第 2 步未做好，或者用緊免費 Team。

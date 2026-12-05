@@ -14,6 +14,13 @@ struct MyMoneyTrackerApp: App {
 
 /// The phone can turn. A window on an external display stays portrait.
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        DispatchQueue.global(qos: .utility).async {
+            LedgerStore.warmUp()
+        }
+        return true
+    }
+
     func application(_ application: UIApplication, supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         if Self.onExternalDisplay(window) { return .portrait }
         return .allButUpsideDown

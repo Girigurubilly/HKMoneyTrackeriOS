@@ -123,11 +123,13 @@ struct WebShell: UIViewRepresentable {
                   let id = body["id"] as? String,
                   let action = body["action"] as? String else { return }
             let payload = body["payload"] as? String ?? ""
-            let wantCloud = (body["icloud"] as? Bool) ?? true
+            let wantCloud = Self.boolFlag(body["icloud"]) ?? true
             DispatchQueue.global(qos: .userInitiated).async {
                 let result: LedgerStore.Result
                 if action == "save" {
                     result = LedgerStore.save(payload: payload, icloud: wantCloud)
+                } else if action == "cloud" {
+                    result = LedgerStore.loadCloud()
                 } else {
                     result = LedgerStore.load()
                 }
@@ -137,23 +139,40 @@ struct WebShell: UIViewRepresentable {
             }
         }
 
+        /// WKScriptMessage booleans arrive as NSNumber. `as? Bool` is not reliable.
+        private static func boolFlag(_ value: Any?) -> Bool? {
+            if let flag = value as? Bool { return flag }
+            if let number = value as? NSNumber { return number.boolValue }
+            return nil
+        }
+
         private func reply(id: String, result: LedgerStore.Result) {
             guard let web else { return }
             var body: [String: Any] = [
                 "ok": result.ok,
                 "icloud": result.icloud,
                 "editedAt": result.editedAt,
+                "reason": result.reason,
             ]
-            if let snapshot = result.snapshot {
-                body["snapshot"] = snapshot
-            }
+            if let detail = result.detail, !detail.isEmpty { body["detail"] = detail }
+            if let snapshot = result.snapshot { body["snapshot"] = snapshot }
             guard let data = try? JSONSerialization.data(withJSONObject: body),
-                  let json = String(data: data, encoding: .utf8),
                   let idData = try? JSONSerialization.data(withJSONObject: [id]),
                   let idJson = String(data: idData, encoding: .utf8),
                   idJson.count >= 2 else { return }
             let idLiteral = String(idJson.dropFirst().dropLast())
-            web.evaluateJavaScript("window.__moneyNativeDone && window.__moneyNativeDone(\(idLiteral), \(json))")
+            // Base64 so a ledger note cannot break the JavaScript string.
+            let b64 = data.base64EncodedString()
+            let js = """
+            (function(){
+              var bin = atob('\(b64)');
+              var bytes = new Uint8Array(bin.length);
+              for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+              var reply = JSON.parse(new TextDecoder().decode(bytes));
+              if (window.__moneyNativeDone) window.__moneyNativeDone(\(idLiteral), reply);
+            })()
+            """
+            web.evaluateJavaScript(js, completionHandler: nil)
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -207,12 +226,32 @@ extension AppSite {
     """
 }
 
+/// iCloud Drive copy of the ledger. A plain atomic write inside the ubiquity
+/// container is ignored by the sync daemon, so uploads go through a file coordinator.
 enum LedgerStore {
     struct Result {
         var ok: Bool
         var icloud: Bool
         var editedAt: String
         var snapshot: Any?
+        var reason: String
+        var detail: String?
+    }
+
+    private static let containerID = "iCloud.hk.giriguru.mymoneytracker"
+    private static let lock = NSLock()
+
+    private enum CloudAccess {
+        case ready(URL)
+        case signedOut
+        case noContainer
+    }
+
+    /// Call once at launch so the container exists before the first save.
+    static func warmUp() {
+        lock.lock()
+        defer { lock.unlock() }
+        _ = cloudFileURL()
     }
 
     private static func localURL() -> URL {
@@ -222,56 +261,134 @@ enum LedgerStore {
         return base.appendingPathComponent("ledger.json")
     }
 
-    private static func icloudURL() -> URL? {
-        guard let root = FileManager.default.url(forUbiquityContainerIdentifier: nil) else { return nil }
-        let docs = root.appendingPathComponent("Documents", isDirectory: true)
-        try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
-        return docs.appendingPathComponent("ledger.json")
+    private static func cloudFileURL() -> CloudAccess {
+        let fm = FileManager.default
+        if fm.ubiquityIdentityToken == nil { return .signedOut }
+        for attempt in 0..<6 {
+            let root = fm.url(forUbiquityContainerIdentifier: containerID) ?? fm.url(forUbiquityContainerIdentifier: nil)
+            if let root {
+                let docs = root.appendingPathComponent("Documents", isDirectory: true)
+                try? fm.createDirectory(at: docs, withIntermediateDirectories: true)
+                return .ready(docs.appendingPathComponent("ledger.json"))
+            }
+            if attempt < 5 { Thread.sleep(forTimeInterval: 0.4) }
+        }
+        return .noContainer
     }
 
-    private static func readFile(_ url: URL) -> (editedAt: String, snapshot: Any)? {
-        if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
-           values.ubiquitousItemDownloadingStatus != URLUbiquitousItemDownloadingStatus.current {
-            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
-        }
+    private static func parseLedger(_ url: URL) -> (editedAt: String, snapshot: Any)? {
         guard let data = try? Data(contentsOf: url),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let snapshot = obj["snapshot"] else { return nil }
-        let edited = obj["editedAt"] as? String ?? ""
-        return (edited, snapshot)
+        return (obj["editedAt"] as? String ?? "", snapshot)
+    }
+
+    /// Placeholder files exist before the bytes do. Wait, or a restore reads nothing.
+    private static func readUbiquitous(_ url: URL, appear: TimeInterval, download: TimeInterval) -> (editedAt: String, snapshot: Any)? {
+        let fm = FileManager.default
+        let appearUntil = Date().addingTimeInterval(appear)
+        while !fm.fileExists(atPath: url.path) && Date() < appearUntil {
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        guard fm.fileExists(atPath: url.path) else { return nil }
+        let downloadUntil = Date().addingTimeInterval(download)
+        var asked = false
+        while true {
+            let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?.ubiquitousItemDownloadingStatus
+            if status == nil || status == .current || status == .downloaded { break }
+            if !asked {
+                try? fm.startDownloadingUbiquitousItem(at: url)
+                asked = true
+            }
+            if Date() >= downloadUntil { break }
+            Thread.sleep(forTimeInterval: 0.25)
+        }
+        var parsed: (String, Any)?
+        var coordError: NSError?
+        NSFileCoordinator(filePresenter: nil).coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            parsed = parseLedger(readURL)
+        }
+        return parsed ?? parseLedger(url)
+    }
+
+    private static func writeUbiquitous(_ data: Data, to dest: URL) throws {
+        var coordError: NSError?
+        var writeError: Error?
+        NSFileCoordinator(filePresenter: nil).coordinate(writingItemAt: dest, options: .forReplacing, error: &coordError) { url in
+            do {
+                try data.write(to: url)
+            } catch {
+                writeError = error
+            }
+        }
+        if let coordError { throw coordError }
+        if let writeError { throw writeError }
+    }
+
+    private static func code(of error: Error) -> String {
+        String((error as NSError).code)
     }
 
     static func load() -> Result {
-        let local = readFile(localURL())
-        let cloudURL = icloudURL()
-        let cloud = cloudURL.flatMap { readFile($0) }
-        let pick = [local, cloud].compactMap { $0 }.max { $0.editedAt < $1.editedAt }
-        return Result(ok: true, icloud: cloudURL != nil, editedAt: pick?.editedAt ?? "", snapshot: pick?.snapshot)
+        lock.lock()
+        defer { lock.unlock() }
+        let local = parseLedger(localURL())
+        switch cloudFileURL() {
+        case .signedOut:
+            return Result(ok: true, icloud: false, editedAt: local?.editedAt ?? "", snapshot: local?.snapshot, reason: "signed-out", detail: nil)
+        case .noContainer:
+            return Result(ok: true, icloud: false, editedAt: local?.editedAt ?? "", snapshot: local?.snapshot, reason: "no-container", detail: nil)
+        case .ready(let url):
+            let cloud = readUbiquitous(url, appear: 2, download: 6)
+            let pick = [local, cloud].compactMap { $0 }.max { $0.editedAt < $1.editedAt }
+            return Result(ok: true, icloud: true, editedAt: pick?.editedAt ?? "", snapshot: pick?.snapshot, reason: cloud == nil ? "empty" : "ok", detail: nil)
+        }
+    }
+
+    static func loadCloud() -> Result {
+        lock.lock()
+        defer { lock.unlock() }
+        switch cloudFileURL() {
+        case .signedOut:
+            return Result(ok: true, icloud: false, editedAt: "", snapshot: nil, reason: "signed-out", detail: nil)
+        case .noContainer:
+            return Result(ok: true, icloud: false, editedAt: "", snapshot: nil, reason: "no-container", detail: nil)
+        case .ready(let url):
+            if let cloud = readUbiquitous(url, appear: 10, download: 12) {
+                return Result(ok: true, icloud: true, editedAt: cloud.editedAt, snapshot: cloud.snapshot, reason: "ok", detail: nil)
+            }
+            return Result(ok: true, icloud: true, editedAt: "", snapshot: nil, reason: "empty", detail: nil)
+        }
     }
 
     static func save(payload: String, icloud: Bool) -> Result {
+        lock.lock()
+        defer { lock.unlock() }
         guard let data = payload.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return Result(ok: false, icloud: false, editedAt: "", snapshot: nil)
+            return Result(ok: false, icloud: false, editedAt: "", snapshot: nil, reason: "bad-payload", detail: nil)
         }
         let edited = obj["editedAt"] as? String ?? ""
         do {
             try data.write(to: localURL(), options: .atomic)
         } catch {
-            return Result(ok: false, icloud: false, editedAt: edited, snapshot: nil)
+            return Result(ok: false, icloud: false, editedAt: edited, snapshot: nil, reason: "local-failed", detail: code(of: error))
         }
-        var copied = false
-        if icloud, let dest = icloudURL() {
+        guard icloud else {
+            return Result(ok: true, icloud: false, editedAt: edited, snapshot: nil, reason: "skipped", detail: nil)
+        }
+        switch cloudFileURL() {
+        case .signedOut:
+            return Result(ok: true, icloud: false, editedAt: edited, snapshot: nil, reason: "signed-out", detail: nil)
+        case .noContainer:
+            return Result(ok: true, icloud: false, editedAt: edited, snapshot: nil, reason: "no-container", detail: nil)
+        case .ready(let dest):
             do {
-                if FileManager.default.fileExists(atPath: dest.path) {
-                    try FileManager.default.removeItem(at: dest)
-                }
-                try data.write(to: dest, options: .atomic)
-                copied = true
+                try writeUbiquitous(data, to: dest)
+                return Result(ok: true, icloud: true, editedAt: edited, snapshot: nil, reason: "ok", detail: nil)
             } catch {
-                copied = false
+                return Result(ok: true, icloud: false, editedAt: edited, snapshot: nil, reason: "write-failed", detail: code(of: error))
             }
         }
-        return Result(ok: true, icloud: copied, editedAt: edited, snapshot: nil)
     }
 }
