@@ -324,7 +324,25 @@ struct AddSheet: View {
                     line(Copy.zh ? "轉去" : "To", accountName(toAccountId)) { picking = "to" }
                 } else {
                     Hairline()
-                    line(Copy.zh ? "分類" : "Category", categoryName) { picking = "category" }
+                    Button { picking = "category" } label: {
+                        HStack(spacing: 10) {
+                            if let cat = book.categories.first(where: { $0.id == categoryId }) {
+                                ZStack {
+                                    Circle().fill(Color(red: 1, green: 0.925, blue: 0.925))
+                                    Image(systemName: CategoryGrid.symbol(for: cat, icon: book.categoryIcon(cat.id)))
+                                        .foregroundStyle(Ink.expense)
+                                }
+                                .frame(width: 32, height: 32)
+                            }
+                            Text(categoryId.isEmpty ? (Copy.zh ? "分類" : "Category") : categoryName)
+                                .foregroundStyle(categoryId.isEmpty ? Ink.faint : Ink.foreground)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.faint)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                    }
+                    .buttonStyle(PressStyle())
                 }
                 Hairline()
                 Button { showDate.toggle() } label: {
@@ -406,23 +424,29 @@ struct AddSheet: View {
         .buttonStyle(PressStyle())
     }
     private var categoryPage: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button(Copy.zh ? "完成" : "Done") { picking = nil }.foregroundStyle(Ink.accent)
+                Button(Copy.zh ? "完成" : "Done") { picking = nil }
+                    .foregroundStyle(Ink.accent)
+                    .frame(width: 64, alignment: .leading)
                 Spacer()
                 Text(Copy.zh ? "分類" : "Category").font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Color.clear.frame(width: 44)
+                Color.clear.frame(width: 64)
             }
             .padding(.horizontal, 16)
-            .padding(.top, 12)
+            .frame(height: 52)
+            .background(Ink.elevated)
+            Hairline()
             ScrollView {
                 CategoryGrid(kind: kind == "income" ? "income" : "expense", selected: $categoryId)
                     .padding(.horizontal, 12)
+                    .padding(.top, 16)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Ink.background)
+        .onChange(of: categoryId) { _ in picking = nil }
     }
 
     private func line(_ title: String, _ value: String, action: @escaping () -> Void) -> some View {

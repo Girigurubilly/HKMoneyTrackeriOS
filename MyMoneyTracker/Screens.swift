@@ -523,7 +523,7 @@ struct SearchCover: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Ink.background)
     }
     private var hits: [Txn] {
