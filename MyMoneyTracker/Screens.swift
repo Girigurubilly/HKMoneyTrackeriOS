@@ -9,12 +9,15 @@ struct AppShell: View {
     var body: some View {
         GeometryReader { geo in
             let wide = geo.size.width >= 640 && geo.size.height >= 520
-            HStack(spacing: 0) {
-                if wide { rail }
-                pages.frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    if wide { rail }
+                    pages.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if !wide { phoneBar }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
             .background(Ink.background)
-            .safeAreaInset(edge: .bottom, spacing: 0) { if !wide { phoneBar } }
         }
         .sheet(isPresented: $adding) { AddSheet() }
         .overlay { if !book.ready { gate } }
@@ -171,7 +174,7 @@ struct TodayPage: View {
                         }
                         dayBlock
                     }
-                    .padding(.bottom, 88)
+                    .padding(.bottom, 96)
                 }
                 .background(Ink.background)
                 if !searching {
@@ -186,7 +189,7 @@ struct TodayPage: View {
                     }
                     .buttonStyle(PressStyle())
                     .padding(.trailing, 16)
-                    .padding(.bottom, 12)
+                    .padding(.bottom, 16)
                 }
                 if searching { SearchCover(open: $searching) }
             }
@@ -576,56 +579,177 @@ struct AssetsPage: View {
     @State private var editingAccount: Account? = nil
     var body: some View {
         let _ = book.localeTick
+        let worth = netParts()
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    PageTitle(title: Copy.zh ? "資產" : "Assets", trailing: AnyView(HStack {
+                VStack(alignment: .leading, spacing: 0) {
+                    PageTitle(title: Copy.zh ? "資產" : "Assets", trailing: AnyView(HStack(spacing: 0) {
                         Button(editing ? (Copy.zh ? "完成" : "Done") : (Copy.zh ? "編輯" : "Edit")) { editing.toggle() }
-                        Button { creating = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
-                    }.font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.accent)))
-                    Card {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                            Text(Copy.money(book.netWorth(), "HKD")).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
+                            .font(.system(size: 15, weight: .semibold))
+                        Button { creating = true } label: { Image(systemName: "plus").font(.system(size: 22)).frame(width: 44, height: 44) }
+                    }.foregroundStyle(Ink.accent)))
+                    VStack(alignment: .leading, spacing: 16) {
+                        HStack {
+                            Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 14)).foregroundStyle(Ink.muted)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
                         }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
+                        Text(Copy.money(worth.net, "HKD")).font(.system(size: 32, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.foreground)
+                        HStack(spacing: 12) {
+                            worthTile(Copy.zh ? "資產" : "Assets", Copy.money(worth.assets, "HKD"), Ink.income, Color(red: 0.894, green: 0.973, blue: 0.914))
+                            worthTile(Copy.zh ? "負債" : "Liabilities", Copy.money(worth.liab, "HKD"), Ink.expense, Color(red: 1, green: 0.925, blue: 0.925))
+                        }
                     }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Ink.elevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 20)
                     ForEach(Copy.groups, id: \.self) { group in
                         let rows = visible(group)
-                        if editing || !rows.isEmpty {
-                            Text(Copy.groupTitle(group)).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
-                            Card {
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, a in
-                                    if index > 0 { Hairline() }
-                                    HStack {
-                                        if editing {
-                                            Image(systemName: "line.3.horizontal").foregroundStyle(Ink.faint)
-                                            Button { move(a, group, -1) } label: { Image(systemName: "chevron.up") }
-                                            Button { move(a, group, 1) } label: { Image(systemName: "chevron.down") }
-                                        }
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(Copy.name(a.name, a.nameZh)).foregroundStyle(Ink.foreground)
-                                            Text(a.currency).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                                        }
-                                        .contentShape(Rectangle())
-                                        .onTapGesture { if !editing { editingAccount = a } }
-                                        Spacer()
-                                        Text(Copy.money(a.balance, a.currency)).font(.system(size: 16, weight: .semibold)).monospacedDigit()
-                                        if editing { Menu(Copy.zh ? "搬" : "Move") { ForEach(Copy.groups, id: \.self) { g in Button(Copy.groupTitle(g)) { book.place(a.id, before: nil, group: g) } } }.foregroundStyle(Ink.accent) }
+                        if editing || !rows.isEmpty || (group == "cash" && !book.bag("deposits").isEmpty) {
+                            HStack {
+                                Text(Copy.groupTitle(group)).font(.system(size: 14)).foregroundStyle(Ink.muted)
+                                Spacer()
+                                Text(Copy.money(groupTotal(rows), "HKD")).font(.system(size: 12)).monospacedDigit().foregroundStyle(Ink.muted)
+                            }
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 8)
+                            VStack(spacing: 8) {
+                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, account in
+                                    accountCard(account, group)
+                                }
+                                if group == "cash" {
+                                    ForEach(book.bag("deposits")) { row in
+                                        depositCard(row)
                                     }
-                                    .padding(.horizontal, 16)
-                                    .frame(minHeight: 56)
                                 }
                             }
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 20)
                         }
                     }
                 }
                 .padding(.bottom, 24)
             }
             .background(Ink.background)
+            .toolbar(.hidden, for: .navigationBar)
             .sheet(isPresented: $creating) { NewAccountSheet() }
             .sheet(item: $editingAccount) { account in AccountEdit(account: account) }
+        }
+    }
+
+    private func worthTile(_ title: String, _ value: String, _ ink: Color, _ fill: Color) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 11)).foregroundStyle(ink)
+            Text(value).font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(ink)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(fill)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func accountCard(_ account: Account, _ group: String) -> some View {
+        let tone = accountTone(account.type)
+        return HStack(spacing: 12) {
+            if editing {
+                VStack(spacing: 4) {
+                    Button { move(account, group, -1) } label: { Image(systemName: "chevron.up") }
+                    Button { move(account, group, 1) } label: { Image(systemName: "chevron.down") }
+                }
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Ink.accent)
+            }
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(tone.0)
+                Image(systemName: accountSymbol(account.type)).font(.system(size: 18)).foregroundStyle(tone.1)
+            }
+            .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Copy.name(account.name, account.nameZh)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.foreground).lineLimit(1)
+                Text(accountMeta(account)).font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            Text(Copy.money(account.balance, account.currency))
+                .font(.system(size: 16, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(account.balance < 0 ? Ink.expense : Ink.foreground)
+            if editing {
+                Menu { ForEach(Copy.groups, id: \.self) { g in Button(Copy.groupTitle(g)) { book.place(account.id, before: nil, group: g) } } } label: {
+                    Image(systemName: "arrow.left.arrow.right").frame(width: 32, height: 44)
+                }
+                .foregroundStyle(Ink.accent)
+            }
+        }
+        .padding(12)
+        .background(Ink.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { if !editing { editingAccount = account } }
+    }
+
+    private func depositCard(_ row: BagRow) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(red: 0.91, green: 0.973, blue: 0.933))
+                Image(systemName: "banknote").foregroundStyle(Ink.income)
+            }
+            .frame(width: 44, height: 44)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(row.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                Text(Copy.zh ? "定期存款" : "Time deposit").font(.system(size: 11)).foregroundStyle(Ink.muted)
+            }
+            Spacer()
+        }
+        .padding(12)
+        .background(Ink.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private func netParts() -> (assets: Double, liab: Double, net: Double) {
+        var assets = 0.0
+        var liab = 0.0
+        for account in book.accounts where counts(account) {
+            let hkd = book.toHKD(account.balance, account.currency)
+            if hkd >= 0 { assets += hkd } else { liab += -hkd }
+        }
+        return (assets, liab, assets - liab)
+    }
+    private func counts(_ account: Account) -> Bool {
+        if account.currency == "MILES" || account.type == "miles" { return false }
+        if Copy.groupFor(account.type) == "cash" { return true }
+        return account.includeInNetWorth
+    }
+    private func groupTotal(_ rows: [Account]) -> Double {
+        rows.filter(counts).reduce(0) { $0 + book.toHKD($1.balance, $1.currency) }
+    }
+    private func accountMeta(_ account: Account) -> String {
+        var bits = [Copy.groupTitle(Copy.groupFor(account.type))]
+        if account.currency != "HKD" { bits.append(account.currency) }
+        if !counts(account) { bits.append(Copy.zh ? "未計入" : "Excluded") }
+        return bits.joined(separator: " · ")
+    }
+    private func accountSymbol(_ type: String) -> String {
+        switch type {
+        case "savings": return "banknote"
+        case "credit", "debit": return "creditcard"
+        case "investment", "mpf": return "chart.line.uptrend.xyaxis"
+        case "property", "mortgage": return "house"
+        case "miles": return "airplane"
+        case "loan": return "building.columns"
+        default: return "wallet.pass"
+        }
+    }
+    private func accountTone(_ type: String) -> (Color, Color) {
+        switch type {
+        case "credit", "loan", "mortgage": return (Color(red: 1, green: 0.925, blue: 0.925), Ink.expense)
+        case "savings", "cash": return (Color(red: 0.910, green: 0.973, blue: 0.933), Ink.income)
+        case "property": return (Color(red: 1, green: 0.957, blue: 0.878), Ink.watch)
+        case "fx": return (Color(red: 0.953, green: 0.910, blue: 1), Color(red: 0.478, green: 0.239, blue: 0.722))
+        default: return (Ink.accentSoft, Ink.accent)
         }
     }
     private func visible(_ group: String) -> [Account] {
@@ -758,55 +882,160 @@ struct BudgetPage: View {
     @State private var capText = ""
     @State private var editingCap = false
     @State private var addingBudget = false
+    @State private var showBreakdown = false
+    @State private var newRecord: RowPick? = nil
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
     var body: some View {
         let _ = book.localeTick
         let spent = book.spent(in: month)
+        let cap = book.monthCap
+        let remain = cap - spent
+        let days = daysLeft()
+        let expected = expectedUse()
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                PageTitle(title: Copy.zh ? "預算" : "Budget", trailing: AnyView(HStack {
-                    Button { addingBudget = true } label: { Image(systemName: "plus").frame(width: 44, height: 44) }
-                    Button(editing ? (Copy.zh ? "完成" : "Done") : (Copy.zh ? "編輯" : "Edit")) { editing.toggle() }
-                }.font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.accent)))
-                Card {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(Copy.zh ? "本月尚餘" : "Left this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        Text(Copy.money(book.monthCap - spent, "HKD")).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
-                        Button(Copy.zh ? "預算 \(Copy.money(book.monthCap, "HKD"))" : "Cap \(Copy.money(book.monthCap, "HKD"))") {
-                            capText = book.monthCap == 0 ? "0" : String(format: "%g", book.monthCap)
+            VStack(alignment: .leading, spacing: 0) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Copy.zh ? "預算" : "BUDGET")
+                        .font(.system(size: 13, weight: .bold))
+                        .tracking(1.5)
+                        .foregroundStyle(.white.opacity(0.78))
+                    Text(monthTitle).font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.78))
+                    Text(Copy.money(cap > 0 ? remain : spent, "HKD"))
+                        .font(.system(size: 40, weight: .heavy))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                    Text(cap > 0 ? (Copy.zh ? "尚可花" : "Left to spend") : (Copy.zh ? "已用" : "Spent"))
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.78))
+                    Text(cap > 0 ? (days > 1 ? (Copy.zh ? "尚餘 \(days) 日" : "\(days) days left") : (Copy.zh ? "最後一日" : "Last day")) : (Copy.zh ? "設定上限" : "Set a cap"))
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.white.opacity(0.16))
+                        .clipShape(Capsule())
+                        .padding(.top, 6)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 20)
+                .background(
+                    LinearGradient(colors: [Ink.accent, Ink.accent.opacity(0.72)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                )
+                VStack(alignment: .leading, spacing: 12) {
+                    if cap > 0 {
+                        Button {
+                            capText = cap == 0 ? "0" : String(format: "%g", cap)
                             editingCap = true
-                        }
-                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
-                        Track(value: book.monthCap > 0 ? spent / book.monthCap : 0, tint: book.monthCap > 0 && spent > book.monthCap ? Ink.expense : Ink.income)
-                    }
-                    .padding(16)
-                }
-                Text(Copy.zh ? "分類" : "Categories").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
-                Card {
-                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, cap in
-                        if index > 0 { Hairline() }
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                if editing {
-                                    Button { nudge(cap, -1) } label: { Image(systemName: "chevron.up") }
-                                    Button { nudge(cap, 1) } label: { Image(systemName: "chevron.down") }
-                                }
-                                Text(title(cap)).foregroundStyle(Ink.foreground)
-                                Spacer()
-                                Text(Copy.money(book.spent(in: month, category: cap.categoryId), "HKD")).foregroundStyle(Ink.muted).monospacedDigit()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(Copy.zh ? "已用" : "Spent").foregroundStyle(Ink.muted)
+                                Text(Copy.money(spent, "HKD")).fontWeight(.semibold).foregroundStyle(Ink.foreground)
+                                Text("/").foregroundStyle(Ink.faint)
+                                Text(Copy.money(cap, "HKD")).foregroundStyle(Ink.muted)
+                                Image(systemName: "pencil").font(.system(size: 11)).foregroundStyle(Ink.faint)
                             }
-                            Track(value: cap.monthly > 0 ? book.spent(in: month, category: cap.categoryId) / cap.monthly : 0)
-                            Text(Copy.money(cap.monthly, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            .font(.system(size: 14))
+                            .monospacedDigit()
                         }
-                        .padding(16)
+                        .buttonStyle(PressStyle())
+                        Track(value: spent / cap, tint: spent > cap ? Ink.expense : Ink.income)
+                    } else {
+                        Button {
+                            capText = "0"
+                            editingCap = true
+                        } label: {
+                            Text(Copy.zh ? "設定上限" : "Set a cap")
+                                .font(.system(size: 14, weight: .bold))
+                                .textCase(.uppercase)
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 52)
+                                .background(Ink.accent)
+                                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                    HStack(spacing: 8) {
+                        tile(cap > 0 ? (Copy.zh ? "每日尚可花" : "Per day") : (Copy.zh ? "每日平均" : "Daily average"), Copy.money(cap > 0 && days > 0 ? max(0, remain) / Double(days) : (days > 0 ? spent / Double(max(days, 1)) : spent), "HKD"), hot: cap > 0)
+                        tile(Copy.zh ? "預計本月" : "Expected", Copy.money(expected, "HKD"), hot: false)
+                    }
+                    Button { showBreakdown.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Text(showBreakdown ? (Copy.zh ? "隱藏明細" : "Hide breakdown") : (Copy.zh ? "顯示明細" : "Show breakdown"))
+                            Image(systemName: "chevron.down").rotationEffect(.degrees(showBreakdown ? 180 : 0))
+                        }
+                        .font(.system(size: 12, weight: .bold))
+                        .textCase(.uppercase)
+                        .foregroundStyle(Ink.accent)
+                        .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(PressStyle())
+                    if showBreakdown {
+                        Text((Copy.zh ? "已入帳 " : "Posted ") + Copy.money(spent, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "預計 " : "Expected ") + Copy.money(expected, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
                 }
+                .padding(16)
+                .background(Ink.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+                .padding(.top, 16)
+                sectionHead(Copy.zh ? "本月一次性" : "One-off this month") { newRecord = RowPick(id: "adhocBudgets") }
+                recordPreview("adhocBudgets")
+                HStack {
+                    Text(Copy.zh ? "分類預算" : "By category").font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
+                    Spacer()
+                    Button(editing ? (Copy.zh ? "完成" : "Done") : (Copy.zh ? "編輯" : "Edit")) { editing.toggle() }
+                    Button { addingBudget = true } label: {
+                        HStack(spacing: 2) { Image(systemName: "plus"); Text(Copy.zh ? "新增" : "Add") }
+                    }
+                }
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(Ink.accent)
+                .padding(.horizontal, 20)
+                .padding(.top, 18)
+                if rows.isEmpty {
+                    Text(Copy.zh ? "未有分類預算" : "No category budgets yet")
+                        .foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(20)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                } else {
+                    Card {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, cap in
+                            if index > 0 { Hairline() }
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    if editing {
+                                        Button { nudge(cap, -1) } label: { Image(systemName: "chevron.up") }
+                                        Button { nudge(cap, 1) } label: { Image(systemName: "chevron.down") }
+                                    }
+                                    Text(title(cap)).foregroundStyle(Ink.foreground)
+                                    Spacer()
+                                    Text(Copy.money(book.spent(in: month, category: cap.categoryId), "HKD")).foregroundStyle(Ink.foreground).monospacedDigit()
+                                }
+                                Track(value: cap.monthly > 0 ? book.spent(in: month, category: cap.categoryId) / cap.monthly : 0, tint: book.spent(in: month, category: cap.categoryId) > cap.monthly ? Ink.expense : Ink.income)
+                                Text(Copy.money(cap.monthly, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            }
+                            .padding(16)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                sectionHead(Copy.zh ? "定期" : "Regulars") { newRecord = RowPick(id: "recurring") }
+                recordPreview("recurring")
             }
             .padding(.bottom, 24)
         }
         .background(Ink.background)
         .sheet(isPresented: $addingBudget) { AddBudgetSheet() }
+        .sheet(item: $newRecord) { pick in RecordEdit(storeKey: pick.id, rowId: nil) }
         .overlay {
             if editingCap {
                 VStack {
@@ -842,6 +1071,76 @@ struct BudgetPage: View {
         guard ids.indices.contains(j) else { return }
         ids.swapAt(i, j)
         book.reorderBudgets(ids)
+    }
+    private var monthTitle: String {
+        let parts = month.split(separator: "-")
+        guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return month }
+        if Copy.zh { return "\(y)年\(m)月" }
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US")
+        return "\(f.monthSymbols[m - 1]) \(y)"
+    }
+    private func daysLeft() -> Int {
+        let cal = Calendar.current
+        let today = Date()
+        let dayNo = cal.component(.day, from: today)
+        let count = cal.range(of: .day, in: .month, for: today)?.count ?? 30
+        return max(1, count - dayNo + 1)
+    }
+    private func expectedUse() -> Double {
+        let regular = book.rawRows("recurring").reduce(0.0) { sum, row in
+            let type = (row["type"] as? String) ?? ""
+            guard type == "expense" else { return sum }
+            let amount = (row["amount"] as? NSNumber)?.doubleValue ?? Double(row["amount"] as? String ?? "") ?? 0
+            let currency = (row["currency"] as? String) ?? "HKD"
+            return sum + book.toHKD(amount, currency)
+        }
+        let once = book.rawRows("adhocBudgets").reduce(0.0) { sum, row in
+            let when = (row["month"] as? String) ?? (row["date"] as? String) ?? ""
+            guard when.hasPrefix(month) else { return sum }
+            let amount = (row["amount"] as? NSNumber)?.doubleValue ?? 0
+            return sum + book.toHKD(amount, (row["currency"] as? String) ?? "HKD")
+        }
+        return max(book.spent(in: month), regular + once)
+    }
+    private func tile(_ title: String, _ value: String, hot: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.system(size: 11, weight: .bold)).textCase(.uppercase).foregroundStyle(hot ? Ink.accent : Ink.muted)
+            Text(value).font(.system(size: 16, weight: .heavy)).monospacedDigit().foregroundStyle(Ink.foreground)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(hot ? Ink.accentSoft : Color(red: 0.949, green: 0.949, blue: 0.969))
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    private func sectionHead(_ title: String, add: @escaping () -> Void) -> some View {
+        HStack {
+            Text(title).font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
+            Spacer()
+            Button(action: add) { Image(systemName: "plus").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+    private func recordPreview(_ key: String) -> some View {
+        let rows = book.bag(key).prefix(4)
+        return Group {
+            if rows.isEmpty {
+                Text(Copy.zh ? "未有紀錄" : "Nothing yet").font(.system(size: 13)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            } else {
+                Card {
+                    ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                        if index > 0 { Hairline() }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.title).foregroundStyle(Ink.foreground)
+                            if !row.detail.isEmpty { Text(row.detail).font(.system(size: 12)).foregroundStyle(Ink.muted) }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                    }
+                }
+            }
+        }
     }
 }
 
