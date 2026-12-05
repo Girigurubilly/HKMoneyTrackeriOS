@@ -1,32 +1,27 @@
 # MoneyTracker（我的錢途）
 
-iPhone / iPhone Duo 原生殼。畫面係而家嘅 HK Life Money 網頁（https://girigurubilly.github.io/MoneyTracker/），帳留喺呢個 App 入面，唔係 Safari。網頁程式喺 [MoneyTracker](https://github.com/Girigurubilly/MoneyTracker)。
+iPhone / iPhone Duo 的原生 App（SwiftUI），唔再係網頁殼。
 
-英文介面個名係 **MoneyTracker**。繁體中文介面個名係 **我的錢途**。
+英文名 **MoneyTracker**。系統語言係中文時，介面用繁體。
 
-摺埋係外屏，打開係 7.6 吋內屏。個 App 會跟住個窗變大，網頁本身已經有 Duo 嘅闊屏版。
+每日記帳：今天、資產、預算、記一筆、iCloud 備份。舊網頁帳本（App 入面的 IndexedDB）第一次打開會搬過嚟。退休、行程等未做成獨立畫面的資料會原樣留喺帳本檔，唔會刪走。
 
-外接螢幕鎖直向。手機本身仍然可以轉。
+## Duo
 
+摺埋的外屏，同真正的外接螢幕，鎖直向。就算直向攞住都唔會轉版。打開的內屏同普通 iPhone 可以轉（唔包括倒轉）。
+
+## iCloud
+
+第一次打開會彈出同其他權限一樣的框：「MoneyTracker 想取用 iCloud」。允許之後先會讀寫 iCloud Drive。
+
+1. 設定要登入 Apple ID，並打開 iCloud Drive。
+2. Xcode → target MyMoneyTracker → Signing & Capabilities → iCloud → iCloud Documents。容器 `iCloud.hk.giriguru.mymoneytracker`。
+3. 要付費 Apple Developer Program。
+
+備份成功後，檔案 App → iCloud Drive → MoneyTracker → `ledger.json`。
 
 ## 喺 Xcode 開
 
 1. 解壓，雙擊 `MyMoneyTracker.xcodeproj`。
-2. 左邊揀 target **MyMoneyTracker** → **Signing & Capabilities** → 揀你嘅 Team。
-3. 上面目的地揀你部 iPhone，或者 iPhone Duo（要 Xcode 有 iOS 27）。冇 Duo 模擬器都可以裝上真機。
-4. 按 Run。
-
-第一次要有網絡。開過一次之後，冇訊號都會用部機入面嗰份。
-
-帳本係裝喺 App 度，同 Safari 嘅「加到主畫面」係分開兩份。
-
-## iCloud
-
-備份會寫入 iCloud Drive 嘅 MoneyTracker / ledger.json。成功之後，喺「檔案」App → iCloud Drive → MoneyTracker 應該見到。
-
-1. 設定 → 你的名字 → iCloud → 打開 iCloud Drive。
-2. Xcode → target MyMoneyTracker → Signing & Capabilities → + Capability → iCloud → 勾 **iCloud Documents**。容器要係 `iCloud.hk.giriguru.mymoneytracker`。
-3. 要付費 Apple Developer Program。免費 Personal Team 用不了 iCloud。
-4. 重新 Run。
-
-如果備份頁話未有權限，就係上面第 2 步未做好，或者用緊免費 Team。
+2. Signing & Capabilities 揀你的 Team。
+3. 目的地揀 iPhone 或 iPhone Duo，按 Run。
