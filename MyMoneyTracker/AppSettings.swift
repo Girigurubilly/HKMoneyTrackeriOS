@@ -168,13 +168,14 @@ final class AppSettings: ObservableObject {
         accessMode = AccessMode(rawValue: a) ?? .standard
         let f = UserDefaults.standard.string(forKey: "app.fontSize") ?? "md"
         fontSize = FontSizePreset(rawValue: f) ?? .md
-        appLockEnabled = UserDefaults.standard.bool(forKey: "app.lockEnabled")
-        unlocked = !appLockEnabled
+        let lockOn = UserDefaults.standard.bool(forKey: "app.lockEnabled")
+        appLockEnabled = lockOn
         let wm = UserDefaults.standard.string(forKey: "app.wallpaperMode") ?? "none"
         wallpaperMode = WallpaperMode(rawValue: wm) ?? .none
         let op = UserDefaults.standard.double(forKey: "app.wallpaperOpacity")
         wallpaperOpacity = op > 0 ? min(0.7, max(0.1, op)) : 0.28
         navIcons = (UserDefaults.standard.dictionary(forKey: "app.navIcons") as? [String: String]) ?? [:]
+        unlocked = !lockOn
     }
 
     func bumpPaint() { paintTick &+= 1 }
