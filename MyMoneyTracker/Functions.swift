@@ -83,6 +83,17 @@ enum Records {
                 RecordField(key: "other", zh: "其他收入", en: "Other income", number: true),
                 RecordField(key: "expense", zh: "開支", en: "Expense", number: true),
             ]
+        case "mortgage":
+            return [
+                RecordField(key: "name", zh: "名稱", en: "Name", number: false),
+                RecordField(key: "livingMode", zh: "居住", en: "Living", number: false),
+                RecordField(key: "outstanding", zh: "尚欠", en: "Outstanding", number: true),
+                RecordField(key: "original", zh: "原額", en: "Original", number: true),
+                RecordField(key: "rate", zh: "利率", en: "Rate", number: true),
+                RecordField(key: "paymentOverride", zh: "供款", en: "Installment", number: true),
+                RecordField(key: "remainingMonths", zh: "尚餘月數", en: "Months left", number: true),
+                RecordField(key: "paymentDay", zh: "供款日", en: "Payment day", number: true),
+            ]
         default:
             return [
                 RecordField(key: "name", zh: "名稱", en: "Name", number: false),
@@ -154,6 +165,97 @@ struct RecordBrowser: View {
     }
 }
 
+struct RegularsBoard: View {
+    @EnvironmentObject private var book: Book
+    @State private var editing: RowPick? = nil
+    @State private var creating = false
+    var body: some View {
+        let _ = book.localeTick
+        let rows = book.rawRows("recurring")
+        let month = TodayPage.monthKey(Date())
+        let income = sum(rows, "income", month)
+        let expense = sum(rows, "expense", month)
+        VStack(alignment: .leading, spacing: 12) {
+            Card {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(Copy.zh ? "本月定期" : "Regulars this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    Text((income - expense >= 0 ? "+" : "−") + Copy.money(abs(income - expense), "HKD"))
+                        .font(.system(size: 28, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(income - expense >= 0 ? Ink.income : Ink.expense)
+                }
+                .padding(16)
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text(Copy.zh ? "收入" : "Income").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text(Copy.money(income, "HKD")).foregroundStyle(Ink.income).fontWeight(.semibold)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing) {
+                        Text(Copy.zh ? "支出" : "Expense").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text(Copy.money(expense, "HKD")).foregroundStyle(Ink.expense).fontWeight(.semibold)
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 16)
+            }
+            HStack {
+                Spacer()
+                Button(Copy.zh ? "新增" : "Add") { creating = true }.foregroundStyle(Ink.accent).fontWeight(.semibold)
+            }
+            .padding(.horizontal, 20)
+            group(Copy.zh ? "收入" : "Income", rows.filter { ($0["type"] as? String) == "income" })
+            group(Copy.zh ? "支出" : "Expense", rows.filter { ($0["type"] as? String) != "income" && ($0["type"] as? String) != "transfer" })
+            group(Copy.zh ? "轉帳" : "Transfer", rows.filter { ($0["type"] as? String) == "transfer" })
+        }
+        .sheet(isPresented: $creating) { RecordEdit(storeKey: "recurring", rowId: nil) }
+        .sheet(item: $editing) { pick in RecordEdit(storeKey: "recurring", rowId: pick.id) }
+    }
+    private func group(_ title: String, _ rows: [[String: Any]]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+            Card {
+                if rows.isEmpty {
+                    Text(Copy.zh ? "未有" : "None").foregroundStyle(Ink.muted).padding(16)
+                }
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Hairline() }
+                    Button { editing = RowPick(id: string(row["id"])) } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Copy.name(string(row["label"]), string(row["labelZh"]))).foregroundStyle(Ink.foreground)
+                                Text(string(row["nextDate"])).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            }
+                            Spacer()
+                            Text(Copy.money(number(row["amount"]), string(row["currency"]).isEmpty ? "HKD" : string(row["currency"])))
+                                .fontWeight(.semibold).monospacedDigit()
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 56)
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
+    }
+    private func sum(_ rows: [[String: Any]], _ type: String, _ month: String) -> Double {
+        rows.filter { ($0["type"] as? String) == type }.reduce(0) { total, row in
+            let next = string(row["nextDate"])
+            guard next.isEmpty || next.hasPrefix(month) else { return total }
+            return total + book.toHKD(number(row["amount"]), string(row["currency"]).isEmpty ? "HKD" : string(row["currency"]))
+        }
+    }
+    private func string(_ value: Any?) -> String {
+        if let text = value as? String { return text }
+        if let number = value as? NSNumber { return number.stringValue }
+        return ""
+    }
+    private func number(_ value: Any?) -> Double {
+        if let number = value as? NSNumber { return number.doubleValue }
+        if let text = value as? String { return Double(text) ?? 0 }
+        return 0
+    }
+}
+
 struct RowPick: Identifiable { var id: String }
 
 struct RecordEdit: View {
@@ -162,33 +264,44 @@ struct RecordEdit: View {
     var storeKey: String
     var rowId: String?
     @State private var values: [String: String] = [:]
+    @State private var active = ""
+    @State private var openDate = ""
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Button(Copy.zh ? "取消" : "Cancel") { dismiss() }.foregroundStyle(Ink.accent)
                 Spacer()
+                Text(title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Ink.foreground)
+                Spacer()
                 Button(Copy.zh ? "儲存" : "Save") { save() }.foregroundStyle(Ink.accent)
             }
-            .font(.system(size: 17, weight: .semibold))
+            .font(.system(size: 17))
             .padding(16)
             .background(Ink.elevated)
             ScrollView {
+                if let key = amountKey {
+                    Text(Copy.money(PadMath.resolve(values[key] ?? "0"), values["currency"] ?? "HKD"))
+                        .font(.system(size: 40, weight: .bold, design: .rounded))
+                        .monospacedDigit()
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                        .foregroundStyle((values[key] ?? "0") == "0" ? Ink.faint : Ink.foreground)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+                        .onTapGesture { active = key }
+                }
                 Card {
-                    ForEach(Array(Records.fields(storeKey).enumerated()), id: \.element.key) { index, field in
+                    ForEach(Array(lines.enumerated()), id: \.element.key) { index, field in
                         if index > 0 { Hairline() }
-                        HStack {
-                            Text(Copy.zh ? field.zh : field.en).foregroundStyle(Ink.muted).frame(width: 96, alignment: .leading)
-                            TextField("", text: binding(field.key))
-                                .multilineTextAlignment(.trailing)
-                                .keyboardType(field.number ? .decimalPad : .default)
-                                .foregroundStyle(Ink.foreground)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(minHeight: 48)
+                        line(field)
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, 8)
+                if storeKey == "recurring" || storeKey == "adhocBudgets" {
+                    CategoryGrid(kind: (values["type"] ?? "expense") == "income" ? "income" : "expense", selected: binding("categoryId"))
+                        .padding(.horizontal, 12)
+                        .padding(.top, 8)
+                }
                 if rowId != nil {
                     Button(Copy.zh ? "刪除" : "Delete") {
                         if let rowId { book.deleteRow(storeKey, rowId) }
@@ -199,13 +312,120 @@ struct RecordEdit: View {
                     .frame(height: 48)
                     .background(Ink.elevated)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .padding(.horizontal, 16)
-                    .padding(.top, 12)
+                    .padding(16)
                 }
+            }
+            if !active.isEmpty {
+                AmountKeypad(value: binding(active), currency: values["currency"] ?? "HKD", onCurrencyTap: { cycleCurrency() }, short: true)
             }
         }
         .background(Ink.background)
         .onAppear(perform: load)
+    }
+
+    private var title: String {
+        switch storeKey {
+        case "recurring": return Copy.zh ? "定期" : "Regular"
+        case "adhocBudgets": return Copy.zh ? "一次性" : "One-off"
+        case "wishlist": return Copy.zh ? "想買" : "Wishlist"
+        case "holdings": return Copy.zh ? "持倉" : "Holding"
+        case "deposits": return Copy.zh ? "定期存款" : "Deposit"
+        case "retirementAccounts": return Copy.zh ? "退休帳戶" : "Retirement account"
+        case "trips": return Copy.zh ? "旅程" : "Trip"
+        case "mortgage": return Copy.zh ? "按揭" : "Mortgage"
+        case "yearlyPlans": return Copy.zh ? "年度" : "Year"
+        default: return Copy.zh ? "紀錄" : "Record"
+        }
+    }
+    private var amountKey: String? {
+        let fields = Records.fields(storeKey)
+        let prefer = ["amount", "price", "cashBudget", "outstanding", "currentBalance", "salary", "lastPrice"]
+        return prefer.first { key in fields.contains { $0.key == key && $0.number } }
+    }
+    private var lines: [RecordField] {
+        Records.fields(storeKey).filter { $0.key != amountKey }
+    }
+    private func line(_ field: RecordField) -> some View {
+        let choices = options(field.key)
+        return VStack(spacing: 0) {
+            if let choices {
+                Menu {
+                    ForEach(choices, id: \.0) { item in Button(item.1) { values[field.key] = item.0 } }
+                } label: {
+                    HStack {
+                        Text(Copy.zh ? field.zh : field.en).foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Text(choices.first { $0.0 == (values[field.key] ?? "") }?.1 ?? (values[field.key] ?? "")).foregroundStyle(Ink.accent)
+                        Image(systemName: "chevron.up.chevron.down").font(.system(size: 11)).foregroundStyle(Ink.faint)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                }
+            } else if field.number {
+                Button { active = field.key } label: {
+                    HStack {
+                        Text(Copy.zh ? field.zh : field.en).foregroundStyle(active == field.key ? Ink.accent : Ink.foreground)
+                        Spacer()
+                        Text(values[field.key] ?? "0").monospacedDigit().foregroundStyle(Ink.accent)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                }
+                .buttonStyle(PressStyle())
+            } else if isDate(field.key) {
+                Button { openDate = openDate == field.key ? "" : field.key; active = "" } label: {
+                    HStack {
+                        Text(Copy.zh ? field.zh : field.en).foregroundStyle(Ink.foreground)
+                        Spacer()
+                        Text((values[field.key] ?? "").isEmpty ? (Copy.zh ? "選擇" : "Choose") : (values[field.key] ?? "")).foregroundStyle(Ink.accent)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                }
+                .buttonStyle(PressStyle())
+                if openDate == field.key {
+                    MonthCalendar(month: String((values[field.key] ?? TodayPage.dayKey(Date())).prefix(7)), selected: values[field.key] ?? "", marks: []) { picked in
+                        values[field.key] = field.key == "month" ? String(picked.prefix(7)) : picked
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 8)
+                }
+            } else {
+                HStack {
+                    Text(Copy.zh ? field.zh : field.en).foregroundStyle(Ink.foreground)
+                    TextField("", text: binding(field.key), prompt: Text(Copy.zh ? "可留空" : "Optional").foregroundStyle(Ink.faint))
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(Ink.foreground)
+                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
+            }
+        }
+    }
+    private func options(_ key: String) -> [(String, String)]? {
+        switch key {
+        case "type" where storeKey == "recurring":
+            return [("expense", Copy.zh ? "支出" : "Expense"), ("income", Copy.zh ? "收入" : "Income"), ("transfer", Copy.zh ? "轉帳" : "Transfer")]
+        case "frequency":
+            return [("monthly", Copy.zh ? "每月" : "Monthly"), ("yearly", Copy.zh ? "每年" : "Yearly"), ("weekly", Copy.zh ? "每週" : "Weekly")]
+        case "currency":
+            return [("HKD", "HKD"), ("USD", "USD"), ("CNY", "CNY"), ("JPY", "JPY"), ("EUR", "EUR"), ("GBP", "GBP")]
+        case "status":
+            return [("planning", Copy.zh ? "計劃" : "Planning"), ("booked", Copy.zh ? "已訂" : "Booked"), ("done", Copy.zh ? "完成" : "Done")]
+        case "livingMode":
+            return [("own-mortgage", Copy.zh ? "自住有按揭" : "Mortgage"), ("own-outright", Copy.zh ? "已供完" : "Owned"), ("rent", Copy.zh ? "租住" : "Rent"), ("other", Copy.zh ? "其他" : "Other")]
+        default:
+            return nil
+        }
+    }
+    private func isDate(_ key: String) -> Bool {
+        ["date", "nextDate", "start", "end", "startDate", "endDate", "month"].contains(key)
+    }
+    private func cycleCurrency() {
+        let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP"]
+        let current = values["currency"] ?? "HKD"
+        let index = codes.firstIndex(of: current) ?? 0
+        values["currency"] = codes[(index + 1) % codes.count]
     }
 
     private func binding(_ key: String) -> Binding<String> {
@@ -228,7 +448,9 @@ struct RecordEdit: View {
                 next[field.key] = "planning"
             }
         }
+        if let key = amountKey { active = key }
         values = next
+        if values["categoryId"] == nil { values["categoryId"] = string(book.rawRows(storeKey).first { string($0["id"]) == rowId }?["categoryId"]) }
     }
 
     private func save() {
@@ -237,9 +459,10 @@ struct RecordEdit: View {
         row["id"] = id
         for field in Records.fields(storeKey) {
             let text = values[field.key] ?? ""
-            if field.number { row[field.key] = Double(text.replacingOccurrences(of: ",", with: "")) ?? 0 }
-            else { row[field.key] = text }
+            if field.number { row[field.key] = PadMath.resolve(text) }
+            else if !text.isEmpty { row[field.key] = text }
         }
+        if let category = values["categoryId"], !category.isEmpty { row["categoryId"] = category }
         if storeKey == "holdings" {
             if row["source"] == nil { row["source"] = "manual" }
             if row["market"] == nil { row["market"] = "hk" }

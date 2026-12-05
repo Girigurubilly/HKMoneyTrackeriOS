@@ -64,6 +64,7 @@ struct ReportDetail: View {
     @State private var spendPreset = "month"
     @State private var spendTab = "expense"
     @State private var spendFocus = ""
+    @State private var spendLeaf = ""
     @State private var flowPreset = "month"
     @State private var trendWindow = 6
     @State private var openIncome = true
@@ -240,7 +241,7 @@ struct ReportDetail: View {
             }
             .frame(maxWidth: .infinity)
             if !spendFocus.isEmpty {
-                Button { spendFocus = "" } label: {
+                Button { spendFocus = ""; spendLeaf = "" } label: {
                     HStack(spacing: 4) { Image(systemName: "chevron.left"); Text(Copy.zh ? "返回" : "Back") }
                         .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
                 }
@@ -268,6 +269,27 @@ struct ReportDetail: View {
             .background(Ink.elevated)
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             .padding(.horizontal, 16)
+            if !spendLeaf.isEmpty {
+                Text(Copy.zh ? "呢個分類嘅交易" : "Transactions in this category")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                let txs = spendTransactions
+                if txs.isEmpty {
+                    Text(Copy.zh ? "呢段時間未有交易" : "No transactions in this period")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Ink.muted)
+                        .padding(.horizontal, 20)
+                } else {
+                    Card {
+                        ForEach(Array(txs.enumerated()), id: \.element.id) { index, tx in
+                            if index > 0 { Hairline() }
+                            NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
+                        }
+                    }
+                }
+            }
         }
     }
     private func spendStat(_ label: String, _ value: String, _ tone: Color) -> some View {
@@ -282,7 +304,17 @@ struct ReportDetail: View {
     private func openSpend(_ id: String) {
         if spendFocus.isEmpty && book.categories.contains(where: { $0.parentId == id }) {
             spendFocus = id
+            spendLeaf = ""
+        } else {
+            spendLeaf = spendLeaf == id ? "" : id
         }
+    }
+    private var spendTransactions: [Txn] {
+        let bounds = spendBounds
+        let ids = Set(book.categories.filter { $0.id == spendLeaf || $0.parentId == spendLeaf }.map(\.id) + [spendLeaf])
+        return book.transactions.filter { tx in
+            !tx.planned && inSpend(tx) && ids.contains(tx.categoryId) && (bounds.0.isEmpty || (tx.date >= bounds.0 && tx.date <= bounds.1))
+        }.sorted { $0.date > $1.date }
     }
     private var spendRows: [(String, Double, Color, String)] {
         let bounds = spendBounds
@@ -914,6 +946,8 @@ struct MoreDetail: View {
                     FxEditor()
                 } else if key == "categories" {
                     CategoryEditor()
+                } else if key == "regulars" {
+                    RegularsBoard()
                 } else {
                     RecordBrowser(storeKey: storeKey)
                 }
