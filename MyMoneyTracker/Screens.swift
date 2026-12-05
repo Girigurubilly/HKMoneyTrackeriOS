@@ -117,77 +117,271 @@ struct TodayPage: View {
     @Binding var adding: Bool
     @State private var month = Self.monthKey(Date())
     @State private var day = Self.dayKey(Date())
-    @State private var query = ""
+    @State private var showSummary = false
+    @State private var searching = false
     var body: some View {
         let _ = book.localeTick
+        let spent = book.spent(in: month)
+        let income = book.income(in: month)
+        let cap = book.monthCap
+        let thisMonth = month == Self.monthKey(Date())
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    PageTitle(title: monthTitle, trailing: AnyView(HStack(spacing: 4) {
-                        Button { book.flipLocale() } label: { Text(Copy.zh ? "繁" : "EN").font(.system(size: 15, weight: .bold)).frame(width: 44, height: 44) }
-                        Button { adding = true } label: { Image(systemName: "plus").font(.system(size: 22)).frame(width: 44, height: 44) }
-                    }.foregroundStyle(Ink.accent)))
-                    HStack {
-                        Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
-                        Spacer()
-                        Button {
-                            month = Self.monthKey(Date())
-                            day = Self.dayKey(Date())
-                        } label: { Text(Copy.zh ? "今天" : "Today").font(.system(size: 15, weight: .bold)) }
-                        Spacer()
-                        Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
-                    }
-                    .foregroundStyle(Ink.accent)
-                    .padding(.horizontal, 8)
-                    Card {
-                        MonthCalendar(month: month, selected: day, marks: marks) { picked in
-                            day = picked
-                            month = String(picked.prefix(7))
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 10)
-                    }
-                    summary
-                    if let trip = activeTrip { tripCard(trip) }
-                    TextField(Copy.zh ? "搜尋" : "Search", text: $query)
-                        .padding(12)
-                        .background(Ink.elevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .padding(.horizontal, 16)
-                    if dayRows.isEmpty {
-                        Text(Copy.zh ? "這日未有交易" : "Nothing on this day")
-                            .font(.system(size: 14)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
-                    } else {
+            ZStack(alignment: .bottomTrailing) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        header
+                        if let trip = activeTrip { tripCard(trip).padding(.top, 8) }
                         Card {
-                            ForEach(Array(dayRows.enumerated()), id: \.element.id) { index, tx in
-                                if index > 0 { Hairline() }
-                                NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
+                            MonthCalendar(month: month, selected: day, marks: marks) { picked in
+                                day = picked
+                                month = String(picked.prefix(7))
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 10)
+                        }
+                        .padding(.top, 12)
+                        Button { showSummary.toggle() } label: {
+                            HStack(spacing: 4) {
+                                Text(showSummary ? (Copy.zh ? "隱藏本月摘要" : "Hide month summary") : (Copy.zh ? "顯示本月摘要" : "Show month summary"))
+                                Image(systemName: "chevron.down").rotationEffect(.degrees(showSummary ? 180 : 0))
+                            }
+                            .font(.system(size: 12, weight: .bold))
+                            .textCase(.uppercase)
+                            .foregroundStyle(Ink.accent)
+                            .frame(maxWidth: .infinity)
+                            .frame(minHeight: 44)
+                        }
+                        .buttonStyle(PressStyle())
+                        if showSummary {
+                            summaryCard(income: income, spent: spent)
+                            if thisMonth {
+                                summaryCard(rows: budgetRows(spent: spent, cap: cap))
                             }
                         }
+                        if thisMonth {
+                            Text(Copy.zh ? "本月預算" : "This month’s budget")
+                                .font(.system(size: 15, weight: .heavy))
+                                .textCase(.uppercase)
+                                .foregroundStyle(Ink.accent)
+                                .padding(.horizontal, 20)
+                                .padding(.top, 8)
+                            goalRow(spent: spent, cap: cap)
+                                .padding(.horizontal, 16)
+                                .padding(.top, 8)
+                        }
+                        dayBlock
                     }
+                    .padding(.bottom, 88)
                 }
-                .padding(.bottom, 24)
+                .background(Ink.background)
+                if !searching {
+                    Button { adding = true } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 26, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
+                            .background(Ink.accent)
+                            .clipShape(Circle())
+                            .shadow(color: .black.opacity(0.16), radius: 8, y: 4)
+                    }
+                    .buttonStyle(PressStyle())
+                    .padding(.trailing, 16)
+                    .padding(.bottom, 12)
+                }
+                if searching { SearchCover(open: $searching) }
             }
-            .background(Ink.background)
             .toolbar(.hidden, for: .navigationBar)
         }
     }
 
-    private var summary: some View {
-        let spent = book.spent(in: month)
-        let cap = book.monthCap
-        return Card {
-            HStack(spacing: 16) {
-                Ring(paid: cap > 0 ? spent / cap : 0, size: 64, stroke: 5, tone: cap > 0 && spent > cap ? Ink.expense : Ink.income)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Copy.zh ? "本月支出" : "Spent this month").font(.system(size: 12)).foregroundStyle(Ink.muted)
-                    Text(Copy.money(spent, "HKD")).font(.system(size: 28, weight: .bold, design: .rounded)).monospacedDigit()
-                    Text((Copy.zh ? "收入 " : "Income ") + Copy.money(book.income(in: month), "HKD")).font(.system(size: 13)).foregroundStyle(Ink.muted)
-                }
-                Spacer()
+    private var header: some View {
+        VStack(spacing: 0) {
+            HStack(alignment: .lastTextBaseline) {
+                Text(monthTitle).font(.system(size: 30, weight: .heavy)).foregroundStyle(Ink.foreground).lineLimit(1)
+                Spacer(minLength: 8)
+                Button { book.flipLocale() } label: { Text(Copy.zh ? "繁" : "EN").font(.system(size: 15, weight: .bold)).frame(width: 44, height: 44) }
+                Button { searching = true } label: { Image(systemName: "magnifyingglass").font(.system(size: 20)).frame(width: 44, height: 44) }
+                Button { adding = true } label: { Image(systemName: "plus").font(.system(size: 24)).frame(width: 44, height: 44) }
             }
-            .padding(16)
+            .foregroundStyle(Ink.accent)
+            .padding(.horizontal, 12)
+            HStack {
+                Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }
+                Button {
+                    month = Self.monthKey(Date())
+                    day = Self.dayKey(Date())
+                } label: {
+                    Text(Copy.zh ? "今天" : "Today")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(month == Self.monthKey(Date()) ? Ink.muted : Ink.accent)
+                        .frame(minWidth: 64)
+                }
+                .disabled(month == Self.monthKey(Date()))
+                Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }
+            }
+            .foregroundStyle(Ink.accent)
+            .frame(maxWidth: .infinity)
         }
+    }
+
+    private func summaryCard(income: Double, spent: Double) -> some View {
+        let net = income - spent
+        return Card {
+            summaryLine(Copy.zh ? "本月收入" : "Income this month", Copy.money(income, "HKD"), Ink.income)
+            Hairline()
+            summaryLine(Copy.zh ? "本月開支" : "Expense this month", Copy.money(spent, "HKD"), Ink.expense)
+            Hairline()
+            summaryLine(Copy.zh ? "淨現金流" : "Net cash flow", (net >= 0 ? "+" : "−") + Copy.money(abs(net), "HKD"), net >= 0 ? Ink.income : Ink.expense)
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func summaryCard(rows: [(String, String)]) -> some View {
+        Card {
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                if index > 0 { Hairline() }
+                summaryLine(row.0, row.1, Ink.foreground)
+            }
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func summaryLine(_ label: String, _ value: String, _ tone: Color) -> some View {
+        HStack {
+            Text(label).foregroundStyle(Ink.foreground)
+            Spacer()
+            Text(value).font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(tone)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 48)
+    }
+
+    private func budgetRows(spent: Double, cap: Double) -> [(String, String)] {
+        let left = cap - spent
+        let days = daysLeft()
+        var rows = [(Copy.zh ? "本月尚可花" : "Left to spend", cap > 0 ? Copy.money(left, "HKD") : "—")]
+        if cap > 0, days > 0 {
+            rows.append((Copy.zh ? "每日尚可花 · 尚餘 \(days) 日" : "Per day left · \(days) days left", Copy.money(max(0, left) / Double(days), "HKD")))
+        }
+        return rows
+    }
+
+    private func goalRow(spent: Double, cap: Double) -> some View {
+        let tone: Color = cap > 0 && spent > cap ? Ink.expense : cap > 0 && spent > cap * 0.9 ? Ink.watch : Ink.income
+        return HStack(spacing: 12) {
+            ZStack {
+                Ring(paid: cap > 0 ? spent / cap : 0, size: 40, stroke: 3, tone: tone)
+                Image(systemName: "wallet.pass").font(.system(size: 13)).foregroundStyle(tone)
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(Copy.zh ? "本月開支" : "Expense this month").font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.foreground)
+                Text(goalSubtitle(spent: spent, cap: cap)).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(2)
+            }
+            Spacer(minLength: 8)
+            Text(Copy.money(spent, "HKD")).font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.foreground)
+        }
+        .padding(14)
+        .background(Ink.elevated)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private func goalSubtitle(spent: Double, cap: Double) -> String {
+        let expected = expectedSpend()
+        let expectedLabel = Copy.zh ? "預計本月開支" : "Expected this month"
+        let capLabel = Copy.zh ? "每月上限" : "Monthly total"
+        if cap > 0 { return "\(expectedLabel): \(Copy.money(expected, "HKD")) · \(capLabel) \(Copy.money(cap, "HKD"))" }
+        return "\(expectedLabel): \(Copy.money(max(expected, spent), "HKD"))"
+    }
+
+    private func expectedSpend() -> Double {
+        let regular = book.rawRows("recurring").reduce(0.0) { sum, row in
+            let type = (row["type"] as? String) ?? ""
+            guard type == "expense" || (row["countsAsExpense"] as? Bool == true) else { return sum }
+            return sum + book.toHKD(double(row["amount"]), (row["currency"] as? String) ?? "HKD")
+        }
+        let once = book.rawRows("adhocBudgets").reduce(0.0) { sum, row in
+            let when = (row["month"] as? String) ?? (row["date"] as? String) ?? ""
+            guard when.hasPrefix(month), row["paidOn"] == nil else { return sum }
+            return sum + book.toHKD(double(row["amount"]), (row["currency"] as? String) ?? "HKD")
+        }
+        return regular + once
+    }
+
+    private var dayBlock: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(Copy.zh ? "當日交易" : "This date")
+                    .font(.system(size: 15, weight: .heavy))
+                    .textCase(.uppercase)
+                    .foregroundStyle(Ink.accent)
+                Spacer()
+                if !dayRows.isEmpty {
+                    Text(signed(dayNet)).font(.system(size: 14, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(dayNet > 0 ? Ink.income : dayNet < 0 ? Ink.expense : Ink.muted)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            Hairline().padding(.top, 4)
+            Text(longDay).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 20).padding(.top, 8)
+            if dayRows.isEmpty {
+                VStack(spacing: 12) {
+                    Text(Copy.zh ? "呢日未有紀錄。" : "Nothing recorded for this day.").foregroundStyle(Ink.muted)
+                    Button { adding = true } label: {
+                        Text(Copy.zh ? "記一筆" : "Add one")
+                            .font(.system(size: 14, weight: .bold))
+                            .textCase(.uppercase)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 20)
+                            .frame(height: 52)
+                            .background(Ink.accent)
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    }
+                    .buttonStyle(PressStyle())
+                }
+                .frame(maxWidth: .infinity)
+                .padding(20)
+                .background(Ink.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(16)
+            } else {
+                ForEach(Array(dayRows.enumerated()), id: \.element.id) { index, tx in
+                    if index > 0 { Hairline() }
+                    NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
+                }
+            }
+        }
+    }
+
+    private func signed(_ n: Double) -> String {
+        if n > 0 { return "+" + Copy.money(n, "HKD") }
+        if n < 0 { return "−" + Copy.money(abs(n), "HKD") }
+        return Copy.money(0, "HKD")
+    }
+    private var dayNet: Double { dayIncome - daySpent }
+    private var dayIncome: Double { dayRows.filter { $0.type == "income" }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) } }
+    private var daySpent: Double { dayRows.filter { $0.type == "expense" }.reduce(0) { $0 + book.toHKD($1.amount, $1.currency) } }
+    private var longDay: String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: Copy.zh ? "zh_HK" : "en_US")
+        f.dateFormat = Copy.zh ? "M月d日 EEEE" : "EEEE, d MMM yyyy"
+        let p = DateFormatter()
+        p.locale = Locale(identifier: "en_US_POSIX")
+        p.dateFormat = "yyyy-MM-dd"
+        return p.date(from: day).map { f.string(from: $0) } ?? day
+    }
+    private func daysLeft() -> Int {
+        guard month == Self.monthKey(Date()) else { return 0 }
+        let cal = Calendar.current
+        let today = Date()
+        let dayNo = cal.component(.day, from: today)
+        let count = cal.range(of: .day, in: .month, for: today)?.count ?? 30
+        return max(1, count - dayNo + 1)
+    }
+    private func double(_ value: Any?) -> Double {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String, let n = Double(s) { return n }
+        return 0
     }
 
     private func tripCard(_ trip: Trip) -> some View {
@@ -212,12 +406,7 @@ struct TodayPage: View {
         Set(book.transactions.filter { !$0.planned && $0.date.hasPrefix(month) }.map(\.date))
     }
     private var dayRows: [Txn] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return book.transactions.filter { tx in
-            guard !tx.planned, tx.date == day else { return false }
-            if q.isEmpty { return true }
-            return tx.note.lowercased().contains(q) || tx.payee.lowercased().contains(q) || tx.payeeZh.lowercased().contains(q)
-        }
+        book.transactions.filter { !$0.planned && $0.date == day }
     }
     private var monthTitle: String {
         let parts = month.split(separator: "-")
@@ -238,6 +427,49 @@ struct TodayPage: View {
     }
     static func dayKey(_ date: Date) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: date)
+    }
+}
+
+struct SearchCover: View {
+    @EnvironmentObject private var book: Book
+    @Binding var open: Bool
+    @State private var query = ""
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button { open = false } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.foregroundStyle(Ink.accent)
+                Text(Copy.zh ? "搜尋" : "Search").font(.system(size: 20, weight: .bold)).foregroundStyle(Ink.foreground)
+                Spacer()
+            }
+            .padding(.horizontal, 8)
+            .background(Ink.background)
+            TextField(Copy.zh ? "搜尋" : "Search", text: $query)
+                .padding(12)
+                .background(Ink.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .padding(.horizontal, 20)
+                .padding(.bottom, 8)
+            ScrollView {
+                if hits.isEmpty {
+                    Text(Copy.zh ? "搵唔到" : "No matches").foregroundStyle(Ink.muted).frame(maxWidth: .infinity).padding(.top, 32)
+                } else {
+                    ForEach(Array(hits.enumerated()), id: \.element.id) { index, tx in
+                        if index > 0 { Hairline() }
+                        NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Ink.background)
+    }
+    private var hits: [Txn] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let list = book.transactions.filter { tx in
+            if q.isEmpty { return !tx.planned }
+            return !tx.planned && (tx.note.lowercased().contains(q) || tx.payee.lowercased().contains(q) || tx.payeeZh.lowercased().contains(q))
+        }
+        return list.sorted { $0.date > $1.date }
     }
 }
 
