@@ -9,21 +9,22 @@ struct ReportsPage: View {
                 VStack(alignment: .leading, spacing: 12) {
                     PageTitle(title: Copy.zh ? "報表" : "Reports")
                     section(Copy.zh ? "資金" : "Money", [
-                        ("spend", Copy.zh ? "支出" : "Spending"),
-                        ("flow", Copy.zh ? "現金流" : "Cash flow"),
-                        ("trends", Copy.zh ? "走勢" : "Trends"),
-                        ("compare", Copy.zh ? "今年對去年" : "This year vs last"),
+                        ("dash", Copy.zh ? "總覽" : "Dashboard", "square.grid.2x2"),
+                        ("spend", Copy.zh ? "支出" : "Spending", "receipt"),
+                        ("flow", Copy.zh ? "現金流" : "Cash flow", "arrow.left.arrow.right"),
+                        ("trends", Copy.zh ? "走勢" : "Trends", "chart.line.uptrend.xyaxis"),
+                        ("compare", Copy.zh ? "今年對去年" : "This year vs last", "rectangle.split.2x1"),
                     ])
                     section(Copy.zh ? "資產" : "Worth", [
-                        ("balance", Copy.zh ? "資產負債" : "Balance"),
-                        ("deposits", Copy.zh ? "定期存款" : "Deposits"),
-                        ("prices", Copy.zh ? "價格" : "Prices"),
+                        ("balance", Copy.zh ? "資產負債" : "Balance", "scalemass"),
+                        ("deposits", Copy.zh ? "定期存款" : "Deposits", "building.columns"),
+                        ("prices", Copy.zh ? "價格" : "Prices", "dollarsign.circle"),
                     ])
                     section(Copy.zh ? "長線" : "Long term", [
-                        ("yearly", Copy.zh ? "年度" : "Yearly"),
-                        ("living", Copy.zh ? "生活" : "Living"),
-                        ("travel", Copy.zh ? "旅程" : "Travel"),
-                        ("retire", Copy.zh ? "退休" : "Retirement"),
+                        ("yearly", Copy.zh ? "年度" : "Yearly", "calendar"),
+                        ("living", Copy.zh ? "生活" : "Living", "house"),
+                        ("travel", Copy.zh ? "旅程" : "Travel", "airplane"),
+                        ("retire", Copy.zh ? "退休" : "Retirement", "sunset"),
                     ])
                 }
                 .padding(.bottom, 24)
@@ -35,14 +36,15 @@ struct ReportsPage: View {
             }
         }
     }
-    private func section(_ title: String, _ items: [(String, String)]) -> some View {
+    private func section(_ title: String, _ items: [(String, String, String)]) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
             Card {
                 ForEach(Array(items.enumerated()), id: \.element.0) { index, item in
                     if index > 0 { Hairline() }
                     NavigationLink(value: item.0) {
-                        HStack {
+                        HStack(spacing: 12) {
+                            Image(systemName: item.2).font(.system(size: 16)).foregroundStyle(Ink.accent).frame(width: 22)
                             Text(item.1).foregroundStyle(Ink.foreground)
                             Spacer()
                             Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
@@ -70,6 +72,7 @@ struct ReportDetail: View {
                 }
                 .padding(.horizontal, 8)
                 switch id {
+                case "dash": dashboard
                 case "spend": spend
                 case "flow": flow
                 case "trends": trends
@@ -86,6 +89,7 @@ struct ReportDetail: View {
     }
     private var title: String {
         switch id {
+        case "dash": return Copy.zh ? "總覽" : "Dashboard"
         case "spend": return Copy.zh ? "支出" : "Spending"
         case "flow": return Copy.zh ? "現金流" : "Cash flow"
         case "trends": return Copy.zh ? "走勢" : "Trends"
@@ -109,8 +113,72 @@ struct ReportDetail: View {
             return (name, pair.value, Ink.chart[index % Ink.chart.count])
         }
     }
+    private var dashboard: some View {
+        let spent = book.spent(in: month)
+        let income = book.income(in: month)
+        let cap = book.monthCap
+        let left = cap > 0 ? cap - spent : income - spent
+        let save = income > 0 ? (income - spent) / income : 0
+        return VStack(spacing: 12) {
+            Card {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text((cap > 0 ? (Copy.zh ? "尚可花" : "Left to spend") : (Copy.zh ? "收入減開支" : "Income left")) + " · " + month)
+                        .font(.system(size: 12, weight: .medium)).foregroundStyle(Ink.accent)
+                    Text((left >= 0 ? "+" : "−") + Copy.money(abs(left), "HKD"))
+                        .font(.system(size: 32, weight: .semibold)).monospacedDigit()
+                        .foregroundStyle(left >= 0 ? Ink.income : Ink.expense)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                Hairline()
+                dashRow(Copy.zh ? "本月開支" : "Spent this month", cap > 0 ? "\(Copy.money(spent, "HKD")) / \(Copy.money(cap, "HKD"))" : Copy.money(spent, "HKD"))
+                dashRow(Copy.zh ? "本月收入" : "Income this month", Copy.money(income, "HKD"))
+                dashRow(Copy.zh ? "淨資產" : "Net worth", Copy.money(book.netWorth(), "HKD"))
+                dashRow(Copy.zh ? "本月儲蓄率" : "Saved this month", income > 0 ? String(format: "%.0f%%", save * 100) : "—")
+            }
+            Card {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.zh ? "生活" : "Living").font(.system(size: 16, weight: .semibold))
+                        Text(Copy.zh ? "按揭結欠" : "Mortgage outstanding").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text(Copy.money(mortgageOutstanding, "HKD")).font(.system(size: 18, weight: .semibold)).monospacedDigit()
+                    }
+                    Spacer()
+                    Image(systemName: "house").foregroundStyle(Ink.accent)
+                }
+                .padding(16)
+            }
+            Card {
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(Copy.zh ? "旅程" : "Travel").font(.system(size: 16, weight: .semibold))
+                        Text(book.trips.first.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "未有旅程" : "No trip")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    Ring(paid: 0, size: 36, stroke: 3)
+                }
+                .padding(16)
+            }
+        }
+    }
+    private var mortgageOutstanding: Double {
+        book.rawRows("mortgage").reduce(0) { $0 + (($1["outstanding"] as? NSNumber)?.doubleValue ?? 0) }
+    }
+    private func dashRow(_ label: String, _ value: String) -> some View {
+        HStack {
+            Text(label).font(.system(size: 13)).foregroundStyle(Ink.muted)
+            Spacer()
+            Text(value).font(.system(size: 15, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.foreground)
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 44)
+    }
     private var spend: some View {
         VStack(spacing: 12) {
+            Text(Copy.money(slices.reduce(0) { $0 + $1.1 }, "HKD"))
+                .font(.system(size: 32, weight: .semibold)).monospacedDigit()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
             Card {
                 Donut(slices: slices.map { ($0.1, $0.2) }).frame(height: 220).padding(16)
             }
@@ -156,17 +224,33 @@ struct ReportDetail: View {
     }
     private var compare: some View {
         let year = Calendar.current.component(.year, from: Date())
-        return Card {
-            ForEach(1...12, id: \.self) { m in
-                let key = String(format: "%04d-%02d", year, m)
-                let prev = String(format: "%04d-%02d", year - 1, m)
-                if m > 1 { Hairline() }
+        let months = (1...12).map { m -> (String, Double, Double) in
+            let key = String(format: "%04d-%02d", year, m)
+            let prev = String(format: "%04d-%02d", year - 1, m)
+            return ("\(m)", book.spent(in: prev), book.spent(in: key))
+        }
+        return VStack(spacing: 12) {
+            Card { CompareBars(rows: months).frame(height: 180).padding(16) }
+            Card {
                 HStack {
-                    Text("\(m)").frame(width: 28, alignment: .leading).foregroundStyle(Ink.muted)
-                    Text(Copy.money(book.spent(in: prev), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
-                    Text(Copy.money(book.spent(in: key), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground).monospacedDigit()
+                    Text("").frame(width: 28)
+                    Text(Copy.zh ? "去年" : "Last year").frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint)
+                    Text(Copy.zh ? "今年" : "This year").frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground)
                 }
-                .font(.system(size: 14)).padding(.horizontal, 16).frame(minHeight: 40)
+                .font(.system(size: 12, weight: .semibold))
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                ForEach(1...12, id: \.self) { m in
+                    let key = String(format: "%04d-%02d", year, m)
+                    let prev = String(format: "%04d-%02d", year - 1, m)
+                    Hairline()
+                    HStack {
+                        Text("\(m)").frame(width: 28, alignment: .leading).foregroundStyle(Ink.muted)
+                        Text(Copy.money(book.spent(in: prev), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.faint).monospacedDigit()
+                        Text(Copy.money(book.spent(in: key), "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.foreground).monospacedDigit()
+                    }
+                    .font(.system(size: 14)).padding(.horizontal, 16).frame(minHeight: 40)
+                }
             }
         }
     }
@@ -288,6 +372,26 @@ struct TrendChart: View {
     }
 }
 
+struct CompareBars: View {
+    var rows: [(String, Double, Double)]
+    var body: some View {
+        Canvas { context, size in
+            let maxV = max(rows.map { max($0.1, $0.2) }.max() ?? 1, 1)
+            let slot = size.width / CGFloat(max(rows.count, 1))
+            let bar = min(8, slot * 0.28)
+            for (index, row) in rows.enumerated() {
+                let cx = slot * (CGFloat(index) + 0.5)
+                func rect(_ value: Double, _ dx: CGFloat) -> CGRect {
+                    let h = max(2, (size.height - 18) * value / maxV)
+                    return CGRect(x: cx + dx, y: size.height - 16 - h, width: bar, height: h)
+                }
+                context.fill(Path(roundedRect: rect(row.1, -bar - 1), cornerRadius: 2), with: .color(Ink.faint))
+                context.fill(Path(roundedRect: rect(row.2, 1), cornerRadius: 2), with: .color(Ink.accent))
+            }
+        }
+    }
+}
+
 struct Bars: View {
     var rows: [(String, Double)]
     var body: some View {
@@ -336,41 +440,54 @@ struct MorePage: View {
                     PageTitle(title: Copy.zh ? "更多" : "More")
                     label(Copy.zh ? "每日" : "Daily")
                     links([
-                        ("regulars", Copy.zh ? "定期" : "Regulars"),
-                        ("adhoc", Copy.zh ? "一次性" : "One-off"),
-                        ("wishlist", Copy.zh ? "想買" : "Wishlist"),
+                        ("regulars", Copy.zh ? "定期" : "Regulars", "wallet.pass"),
+                        ("adhoc", Copy.zh ? "一次性" : "One-off", "calendar"),
+                        ("wishlist", Copy.zh ? "想買" : "Wishlist", "bag"),
                     ])
                     label(Copy.zh ? "資產" : "Assets")
                     links([
-                        ("holdings", Copy.zh ? "持倉" : "Holdings"),
-                        ("retireAccounts", Copy.zh ? "退休帳戶" : "Retirement accounts"),
-                        ("deposits", Copy.zh ? "定期存款" : "Deposits"),
-                        ("fx", Copy.zh ? "匯率" : "Exchange rates"),
-                        ("categories", Copy.zh ? "分類" : "Categories"),
+                        ("holdings", Copy.zh ? "持倉" : "Holdings", "chart.line.uptrend.xyaxis"),
+                        ("retireAccounts", Copy.zh ? "退休帳戶" : "Retirement accounts", "building.columns"),
+                        ("deposits", Copy.zh ? "定期存款" : "Deposits", "banknote"),
+                        ("fx", Copy.zh ? "匯率" : "Exchange rates", "globe"),
                     ])
-                    label("iCloud")
+                    label(Copy.zh ? "設定" : "Setup")
+                    links([
+                        ("categories", Copy.zh ? "分類" : "Categories", "folder"),
+                    ])
+                    label(Copy.zh ? "資料" : "Data")
                     Card {
-                        HStack {
+                        HStack(spacing: 12) {
+                            Image(systemName: "icloud").foregroundStyle(Ink.accent).frame(width: 22)
                             Text("iCloud").foregroundStyle(Ink.foreground)
                             Spacer()
                             Text(book.icloudOn ? (Copy.zh ? "已開啟" : "On") : (Copy.zh ? "未開啟" : "Off")).foregroundStyle(Ink.muted)
                         }.padding(.horizontal, 16).frame(minHeight: 52)
                         Hairline()
                         Button { backup() } label: {
-                            Text(Copy.zh ? "備份到 iCloud" : "Back up to iCloud").frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).frame(minHeight: 52)
+                            HStack(spacing: 12) {
+                                Image(systemName: "arrow.up.icloud").frame(width: 22)
+                                Text(Copy.zh ? "備份到 iCloud" : "Back up to iCloud")
+                                Spacer()
+                            }
+                            .padding(.horizontal, 16).frame(minHeight: 52)
                         }.foregroundStyle(Ink.accent)
                         if !book.status.isEmpty {
                             Hairline()
                             Text(book.status).font(.system(size: 13)).foregroundStyle(Ink.muted).padding(16)
                         }
                     }
-                    label(Copy.zh ? "分類" : "Categories")
-                    Card {
-                        ForEach(Array(book.categories.filter { $0.parentId.isEmpty }.enumerated()), id: \.element.id) { index, cat in
-                            if index > 0 { Hairline() }
-                            Text(Copy.name(cat.name, cat.nameZh)).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).frame(minHeight: 48)
-                        }
+                    Button { book.flipLocale() } label: {
+                        Text((Copy.zh ? "語言" : "Language") + ": " + (Copy.zh ? "繁體中文" : "English"))
+                            .foregroundStyle(Ink.foreground)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 48)
+                            .background(Ink.elevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .buttonStyle(PressStyle())
+                    .padding(.horizontal, 16)
+                    .padding(.top, 12)
                 }
                 .padding(.bottom, 24)
             }
@@ -384,12 +501,13 @@ struct MorePage: View {
     private func label(_ text: String) -> some View {
         Text(text).font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
     }
-    private func links(_ items: [(String, String)]) -> some View {
+    private func links(_ items: [(String, String, String)]) -> some View {
         Card {
             ForEach(Array(items.enumerated()), id: \.element.0) { index, item in
                 if index > 0 { Hairline() }
                 NavigationLink(value: item.0) {
-                    HStack {
+                    HStack(spacing: 12) {
+                        Image(systemName: item.2).font(.system(size: 16)).foregroundStyle(Ink.accent).frame(width: 22)
                         Text(item.1).foregroundStyle(Ink.foreground)
                         Spacer()
                         Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
