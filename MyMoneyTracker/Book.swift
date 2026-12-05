@@ -211,6 +211,8 @@ final class Book: ObservableObject {
         rates = fx
     }
 
+    func categoryIcon(_ id: String) -> String { str(catRaw[id]?["icon"]) }
+
     func addAccount(name: String, type: String, currency: String, balance: Double) {
         let id = UUID().uuidString
         let group = Copy.groupFor(type)
@@ -286,7 +288,8 @@ final class Book: ObservableObject {
     func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String) {
         let id = UUID().uuidString
         let ccy = accounts.first { $0.id == accountId }?.currency ?? "HKD"
-        let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: note, payeeZh: note, note: note, amount: amount, planned: false)
+        let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
+        let tx = Txn(id: id, type: type, currency: ccy, accountId: accountId, toAccountId: toAccountId, categoryId: categoryId, date: date, payee: label, payeeZh: label, note: note, amount: amount, planned: false)
         transactions.insert(tx, at: 0)
         txnRaw[id] = ["createdAt": ISO8601DateFormatter().string(from: Date())]
         apply(tx, sign: 1)

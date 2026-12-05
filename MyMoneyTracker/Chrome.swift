@@ -237,6 +237,7 @@ struct AddSheet: View {
     @State private var note = ""
     @State private var day = TodayPage.dayKey(Date())
     @State private var picking: String? = nil
+    @State private var showDate = false
 
     var body: some View {
         GeometryReader { geo in
@@ -316,22 +317,26 @@ struct AddSheet: View {
                 .padding(.horizontal, 20)
             Card {
                 line(Copy.zh ? "帳戶" : "Account", accountName(accountId)) { picking = "account" }
-                Hairline()
                 if kind == "transfer" {
+                    Hairline()
                     line(Copy.zh ? "轉去" : "To", accountName(toAccountId)) { picking = "to" }
-                } else {
-                    line(Copy.zh ? "分類" : "Category", categoryName) { picking = "category" }
                 }
                 Hairline()
-                VStack(alignment: .leading, spacing: 8) {
+                Button { showDate.toggle() } label: {
                     HStack {
                         Text(Copy.zh ? "日期" : "Date").foregroundStyle(Ink.foreground)
                         Spacer()
                         Text(day).foregroundStyle(Ink.accent).monospacedDigit()
                     }
-                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: [], onPick: { day = $0 })
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
                 }
-                .padding(16)
+                .buttonStyle(PressStyle())
+                if showDate {
+                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: [], onPick: { day = $0 })
+                        .padding(.horizontal, 8)
+                        .padding(.bottom, 8)
+                }
                 Hairline()
                 HStack {
                     Text(Copy.zh ? "備註" : "Note").foregroundStyle(Ink.foreground)
@@ -341,6 +346,11 @@ struct AddSheet: View {
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 48)
+            }
+            if kind != "transfer" {
+                CategoryGrid(kind: kind, selected: $categoryId)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 8)
             }
         }
     }
@@ -412,3 +422,86 @@ struct AddSheet: View {
     }
     private static let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP", "TWD", "SGD", "AUD", "CAD"]
 }
+
+struct CategoryGrid: View {
+    @EnvironmentObject private var book: Book
+    var kind: String
+    @Binding var selected: String
+    @State private var parentId = ""
+    var body: some View {
+        let _ = book.localeTick
+        VStack(alignment: .leading, spacing: 8) {
+            if !parentId.isEmpty {
+                Button { parentId = "" } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.left")
+                        Text(book.categories.first { $0.id == parentId }.map { Copy.name($0.name, $0.nameZh) } ?? "")
+                    }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Ink.accent)
+                }
+                .buttonStyle(PressStyle())
+                .padding(.horizontal, 8)
+            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 18) {
+                ForEach(shown) { cat in
+                    Button { tap(cat) } label: {
+                        VStack(spacing: 6) {
+                            ZStack {
+                                Circle().fill(selected == cat.id ? Color(red: 1, green: 0.925, blue: 0.925) : Ink.elevated)
+                                    .frame(width: 52, height: 52)
+                                Image(systemName: Self.symbol(book.categoryIcon(cat.id)))
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(selected == cat.id ? Ink.expense : Ink.foreground)
+                            }
+                            Text(Copy.name(cat.name, cat.nameZh))
+                                .font(.system(size: 11))
+                                .foregroundStyle(Ink.foreground)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .frame(height: 28)
+                        }
+                    }
+                    .buttonStyle(PressStyle())
+                }
+            }
+        }
+    }
+    private var shown: [Cat] {
+        let all = book.categories.filter { kind == "income" ? $0.kind != "expense" : $0.kind != "income" }
+        let pool = all.isEmpty ? book.categories : all
+        if parentId.isEmpty { return pool.filter { $0.parentId.isEmpty }.sorted { $0.sortOrder < $1.sortOrder } }
+        let kids = pool.filter { $0.parentId == parentId }.sorted { $0.sortOrder < $1.sortOrder }
+        return kids.isEmpty ? pool.filter { $0.id == parentId } : kids
+    }
+    private func tap(_ cat: Cat) {
+        if parentId.isEmpty && book.categories.contains(where: { $0.parentId == cat.id }) {
+            parentId = cat.id
+            return
+        }
+        selected = cat.id
+    }
+    static func symbol(_ name: String) -> String {
+        switch name {
+        case "utensils", "utensils-crossed": return "fork.knife"
+        case "train", "bus": return "tram.fill"
+        case "car": return "car.fill"
+        case "plane": return "airplane"
+        case "home", "house": return "house.fill"
+        case "wallet": return "wallet.pass.fill"
+        case "briefcase": return "briefcase.fill"
+        case "gift": return "gift.fill"
+        case "heart", "health": return "heart.fill"
+        case "shopping", "bag": return "bag.fill"
+        case "film": return "film.fill"
+        case "coffee": return "cup.and.saucer.fill"
+        case "coins", "banknote": return "banknote.fill"
+        case "building": return "building.2.fill"
+        case "shirt": return "tshirt.fill"
+        case "phone": return "phone.fill"
+        case "bolt": return "bolt.fill"
+        default: return "circle.grid.2x2.fill"
+        }
+    }
+}
+

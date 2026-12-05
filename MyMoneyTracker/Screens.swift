@@ -353,6 +353,32 @@ struct TodayPage: View {
                     NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
                 }
             }
+            if !planned.isEmpty {
+                Text(Copy.zh ? "本月預定" : "Still to come")
+                    .font(.system(size: 15, weight: .heavy))
+                    .textCase(.uppercase)
+                    .foregroundStyle(Ink.accent)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 18)
+                ForEach(planned) { row in
+                    Button {
+                        book.addTransaction(type: "expense", amount: row.amount, accountId: book.accounts.first { !$0.hidden }?.id ?? "", toAccountId: "", categoryId: row.categoryId, date: row.date, note: row.title)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(row.title).foregroundStyle(Ink.foreground)
+                                Text(row.date + " · " + row.kind).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                            }
+                            Spacer()
+                            Text("−" + Copy.money(row.amount, row.currency)).foregroundStyle(Ink.expense).monospacedDigit()
+                        }
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 56)
+                    }
+                    .buttonStyle(PressStyle())
+                    Hairline()
+                }
+            }
         }
     }
 
@@ -411,6 +437,29 @@ struct TodayPage: View {
     private var dayRows: [Txn] {
         book.transactions.filter { !$0.planned && $0.date == day }
     }
+    private var planned: [PlanRow] {
+        let today = Self.dayKey(Date())
+        var rows: [PlanRow] = []
+        for row in book.rawRows("recurring") {
+            let type = (row["type"] as? String) ?? "expense"
+            guard type == "expense" else { continue }
+            let next = (row["nextDate"] as? String) ?? ""
+            guard next.hasPrefix(month), next >= today else { continue }
+            let amount = (row["amount"] as? NSNumber)?.doubleValue ?? 0
+            let title = Copy.name((row["label"] as? String) ?? "", (row["labelZh"] as? String) ?? "")
+            rows.append(PlanRow(id: "r-\(row["id"] as? String ?? next)", title: title.isEmpty ? (Copy.zh ? "定期" : "Regular") : title, date: next, amount: amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: Copy.zh ? "定期" : "Regular"))
+        }
+        for row in book.rawRows("adhocBudgets") {
+            if row["paidOn"] != nil { continue }
+            let date = (row["date"] as? String) ?? ""
+            let when = (row["month"] as? String) ?? String(date.prefix(7))
+            guard when == month, date.isEmpty || date >= today else { continue }
+            let amount = (row["amount"] as? NSNumber)?.doubleValue ?? 0
+            let title = Copy.name((row["label"] as? String) ?? "", (row["labelZh"] as? String) ?? "")
+            rows.append(PlanRow(id: "a-\(row["id"] as? String ?? date)", title: title, date: date.isEmpty ? month + "-01" : date, amount: amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: Copy.zh ? "一次性" : "One-off"))
+        }
+        return rows.sorted { $0.date < $1.date }
+    }
     private var monthTitle: String {
         let parts = month.split(separator: "-")
         guard parts.count == 2, let y = Int(parts[0]), let m = Int(parts[1]) else { return month }
@@ -431,6 +480,11 @@ struct TodayPage: View {
     static func dayKey(_ date: Date) -> String {
         let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"; return f.string(from: date)
     }
+}
+
+struct PlanRow: Identifiable {
+    var id, title, date, currency, categoryId, kind: String
+    var amount: Double
 }
 
 struct SearchCover: View {
@@ -456,9 +510,14 @@ struct SearchCover: View {
                 if hits.isEmpty {
                     Text(Copy.zh ? "搵唔到" : "No matches").foregroundStyle(Ink.muted).frame(maxWidth: .infinity).padding(.top, 32)
                 } else {
-                    ForEach(Array(hits.enumerated()), id: \.element.id) { index, tx in
-                        if index > 0 { Hairline() }
-                        NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
+                    ForEach(grouped, id: \.0) { month, rows in
+                        Text(month).font(.system(size: 15, weight: .heavy)).textCase(.uppercase).foregroundStyle(Ink.accent)
+                            .padding(.horizontal, 20).padding(.top, 16)
+                        Hairline()
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, tx in
+                            if index > 0 { Hairline() }
+                            NavigationLink { TxDetail(tx: tx) } label: { TxLine(tx: tx) }.buttonStyle(PressStyle())
+                        }
                     }
                 }
             }
@@ -474,6 +533,16 @@ struct SearchCover: View {
         }
         return list.sorted { $0.date > $1.date }
     }
+    private var grouped: [(String, [Txn])] {
+        var order: [String] = []
+        var map: [String: [Txn]] = [:]
+        for tx in hits {
+            let key = String(tx.date.prefix(7))
+            if map[key] == nil { order.append(key) }
+            map[key, default: []].append(tx)
+        }
+        return order.map { ($0, map[$0] ?? []) }
+    }
 }
 
 struct TxLine: View {
@@ -482,8 +551,8 @@ struct TxLine: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 16)).foregroundStyle(Ink.foreground)
-                Text(book.accounts.first { $0.id == tx.accountId }.map { Copy.name($0.name, $0.nameZh) } ?? "").font(.system(size: 12)).foregroundStyle(Ink.muted)
+                Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.foreground).lineLimit(1)
+                Text(meta).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
             }
             Spacer()
             Text(signed).font(.system(size: 16, weight: .semibold)).monospacedDigit()
@@ -497,6 +566,15 @@ struct TxLine: View {
         if !note.isEmpty { return note }
         if let cat = book.categories.first(where: { $0.id == tx.categoryId }) { return Copy.name(cat.name, cat.nameZh) }
         return tx.type == "income" ? (Copy.zh ? "收入" : "Income") : tx.type == "transfer" ? (Copy.zh ? "轉帳" : "Transfer") : (Copy.zh ? "支出" : "Expense")
+    }
+    private var meta: String {
+        if tx.type == "transfer" {
+            let from = book.accounts.first { $0.id == tx.accountId }.map { Copy.name($0.name, $0.nameZh) } ?? ""
+            let to = book.accounts.first { $0.id == tx.toAccountId }.map { Copy.name($0.name, $0.nameZh) } ?? ""
+            return "\(from) → \(to)"
+        }
+        if let cat = book.categories.first(where: { $0.id == tx.categoryId }) { return Copy.name(cat.name, cat.nameZh) }
+        return book.accounts.first { $0.id == tx.accountId }.map { Copy.name($0.name, $0.nameZh) } ?? ""
     }
     private var signed: String {
         let n = Copy.money(tx.amount, tx.currency)
@@ -548,7 +626,10 @@ struct TxDetail: View {
                         Spacer()
                         Text(book.categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? (Copy.zh ? "無" : "None")).foregroundStyle(Ink.accent)
                     }.padding(16)
-                    MonthCalendar(month: String(day.prefix(7)), selected: day, marks: []) { day = $0 }.padding(.horizontal, 8).padding(.bottom, 8)
+                }
+                if tx.type != "transfer" {
+                    CategoryGrid(kind: tx.type == "income" ? "income" : "expense", selected: $categoryId)
+                        .padding(.horizontal, 12)
                 }
                 Button { book.deleteTransaction(tx.id); dismiss() } label: {
                     Text(Copy.zh ? "刪除" : "Delete").frame(maxWidth: .infinity).frame(height: 48)
