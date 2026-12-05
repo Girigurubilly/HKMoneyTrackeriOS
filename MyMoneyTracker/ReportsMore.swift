@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 
 struct ReportsPage: View {
     @EnvironmentObject private var book: Book
@@ -76,6 +77,7 @@ struct ReportDetail: View {
     @State private var flowDrill = ""
     @State private var compareMode = "same-stage"
     @State private var compareTab = "expense"
+    @State private var compareChartPick: String? = nil
     @State private var trendWindow = 6
     @State private var openIncome = true
     @State private var openExpense = true
@@ -906,7 +908,27 @@ struct ReportDetail: View {
             ? (compareTab == "income" ? (proj?.lastIncome ?? 0) : (proj?.lastExpense ?? 0))
             : catRows.reduce(0) { $0 + $1.lastYear }
         let yoy: Double? = lastTotal > 0 ? (thisTotal - lastTotal) / lastTotal : nil
-        let months = series.map { ("\($0.month)", compareTab == "income" ? $0.lastInc : $0.lastExp, compareTab == "income" ? $0.thisInc : $0.thisExp) }
+        let thisCol = projected
+            ? (Copy.zh ? "推算 \(year)" : "Projected \(year)")
+            : (Copy.zh ? "今年" : "This year")
+        let lastCol = projected
+            ? (Copy.zh ? "去年 \(year - 1)" : "Last year \(year - 1)")
+            : (Copy.zh ? "去年" : "Last year")
+        let chartRows: [CompareBars.Row] = {
+            if projected, let proj {
+                return proj.rows.map {
+                    CompareBars.Row(
+                        id: $0.id,
+                        label: Copy.name($0.name, $0.nameZh),
+                        thisYear: $0.thisYear,
+                        lastYear: $0.lastYear
+                    )
+                }
+            }
+            return Array(catRows.prefix(8)).map {
+                CompareBars.Row(id: $0.id, label: $0.name, thisYear: $0.thisYear, lastYear: $0.lastYear)
+            }
+        }()
         return VStack(spacing: 12) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -968,7 +990,30 @@ struct ReportDetail: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)
             }
-            Card { CompareBars(rows: months).frame(height: 180).padding(16) }
+            Card {
+                if chartRows.isEmpty {
+                    Text(Copy.zh ? "未有交易" : "No transactions yet")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Ink.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(24)
+                } else {
+                    CompareBars(
+                        rows: chartRows,
+                        thisLabel: thisCol,
+                        lastLabel: lastCol,
+                        selectedId: $compareChartPick
+                    )
+                    .frame(height: 240)
+                    .padding(16)
+                }
+            }
+            .onChange(of: compareMode) { _, _ in compareChartPick = nil }
+            .onChange(of: compareTab) { _, _ in compareChartPick = nil }
+            Text(Copy.zh ? "「—」代表去年冇基數（今年先有）。" : "“—” means no last-year base for that row (new this year).")
+                .font(.system(size: 11))
+                .foregroundStyle(Ink.faint)
+                .padding(.horizontal, 20)
             Card {
                 Text(projected
                      ? (Copy.zh ? "推算對比（薪金／其他／利息／開支／儲蓄）" : "Projection compare (salary / other / interest / spend / saving)")
@@ -1481,23 +1526,150 @@ struct TrendChart: View {
     }
 }
 
+/// Web `reports-compare` BarChart: category (or projection) labels, legend, Y ticks, tap remark.
 struct CompareBars: View {
-    var rows: [(String, Double, Double)]
+    struct Row: Identifiable, Hashable {
+        var id: String
+        var label: String
+        var thisYear: Double
+        var lastYear: Double
+        var tick: String {
+            if label.count <= 6 { return label }
+            return String(label.prefix(5)) + "…"
+        }
+    }
+
+    private struct Point: Identifiable {
+        var id: String { "\(rowId)|\(series)" }
+        var rowId: String
+        var tick: String
+        var series: String
+        var value: Double
+    }
+
+    var rows: [Row]
+    var thisLabel: String
+    var lastLabel: String
+    @Binding var selectedId: String?
+
+    private var points: [Point] {
+        rows.flatMap { row in
+            [
+                Point(rowId: row.id, tick: row.tick, series: lastLabel, value: row.lastYear),
+                Point(rowId: row.id, tick: row.tick, series: thisLabel, value: row.thisYear),
+            ]
+        }
+    }
+
+    private var selectedRow: Row? {
+        guard let selectedId else { return nil }
+        return rows.first { $0.id == selectedId }
+    }
+
     var body: some View {
-        Canvas { context, size in
-            let maxV = max(rows.map { max($0.1, $0.2) }.max() ?? 1, 1)
-            let slot = size.width / CGFloat(max(rows.count, 1))
-            let bar = min(8, slot * 0.28)
-            for (index, row) in rows.enumerated() {
-                let cx = slot * (CGFloat(index) + 0.5)
-                func rect(_ value: Double, _ dx: CGFloat) -> CGRect {
-                    let h = max(2, (size.height - 18) * value / maxV)
-                    return CGRect(x: cx + dx, y: size.height - 16 - h, width: bar, height: h)
+        VStack(alignment: .leading, spacing: 8) {
+            Chart(points) { point in
+                BarMark(
+                    x: .value("Cat", point.tick),
+                    y: .value("Amt", point.value)
+                )
+                .foregroundStyle(by: .value("Series", point.series))
+                .position(by: .value("Series", point.series))
+                .cornerRadius(3)
+            }
+            .chartForegroundStyleScale([
+                lastLabel: Ink.faint,
+                thisLabel: Ink.accent,
+            ])
+            .chartLegend(position: .bottom, alignment: .leading, spacing: 8)
+            .chartXAxis {
+                AxisMarks { _ in
+                    AxisValueLabel()
+                        .font(.system(size: 10))
+                        .foregroundStyle(Ink.muted)
                 }
-                context.fill(Path(roundedRect: rect(row.1, -bar - 1), cornerRadius: 2), with: .color(Ink.faint))
-                context.fill(Path(roundedRect: rect(row.2, 1), cornerRadius: 2), with: .color(Ink.accent))
+            }
+            .chartYAxis {
+                AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) { value in
+                    AxisGridLine(stroke: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                        .foregroundStyle(Ink.line)
+                    AxisValueLabel {
+                        if let n = value.as(Double.self) {
+                            Text(shortAxis(n))
+                                .font(.system(size: 9))
+                                .foregroundStyle(Ink.muted)
+                        }
+                    }
+                }
+            }
+            .chartOverlay { proxy in
+                GeometryReader { geo in
+                    Rectangle()
+                        .fill(Color.clear)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onEnded { drag in
+                                    guard let plotFrame = proxy.plotFrame else { return }
+                                    let frame = geo[plotFrame]
+                                    let x = drag.location.x - frame.origin.x
+                                    guard let tick: String = proxy.value(atX: x) else { return }
+                                    if let row = rows.first(where: { $0.tick == tick }) {
+                                        selectedId = selectedId == row.id ? nil : row.id
+                                    }
+                                }
+                        )
+                }
+            }
+
+            if let row = selectedRow {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.label)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Ink.foreground)
+                    HStack {
+                        Text("\(thisLabel) \(Copy.money(row.thisYear, "HKD"))")
+                        Spacer(minLength: 8)
+                        Text("\(lastLabel) \(Copy.money(row.lastYear, "HKD"))")
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    .monospacedDigit()
+                    let delta = row.thisYear - row.lastYear
+                    let pct: Double? = row.lastYear > 0 ? delta / row.lastYear : nil
+                    Text(remarkLine(delta: delta, pct: pct, hasThisOnly: row.lastYear == 0 && row.thisYear > 0))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(delta > 0 ? Ink.expense : (delta < 0 ? Ink.income : Ink.muted))
+                        .monospacedDigit()
+                }
+                .padding(.horizontal, 4)
+                .padding(.top, 2)
+            } else {
+                Text(Copy.zh ? "點選柱條睇詳情" : "Tap a bar for details")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Ink.faint)
+                    .padding(.horizontal, 4)
             }
         }
+    }
+
+    private func shortAxis(_ n: Double) -> String {
+        let absN = abs(n)
+        if absN >= 1_000_000 { return String(format: "%.1fM", n / 1_000_000) }
+        if absN >= 10_000 { return String(format: "%.0fK", n / 1_000) }
+        if absN >= 1_000 { return String(format: "%.1fK", n / 1_000) }
+        return String(format: "%.0f", n)
+    }
+
+    private func remarkLine(delta: Double, pct: Double?, hasThisOnly: Bool) -> String {
+        let money = Copy.money(abs(delta), "HKD")
+        let signed = delta > 0 ? "+\(money)" : (delta < 0 ? "−\(money)" : Copy.money(0, "HKD"))
+        if let pct {
+            let sign = pct >= 0 ? "+" : "−"
+            return "\(signed) · \(sign)\(String(format: "%.0f", abs(pct) * 100))%"
+        }
+        if hasThisOnly { return "\(signed) · —" }
+        return "\(signed) · 0%"
     }
 }
 
