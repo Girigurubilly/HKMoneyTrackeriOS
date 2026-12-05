@@ -6,24 +6,30 @@ struct AppShell: View {
     @ObservedObject private var settings = AppSettings.shared
     @State private var tab = 0
     @State private var adding = false
+    @State private var isExternal = false
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         let _ = settings.paintTick
         GeometryReader { geo in
-            let wide = geo.size.width >= 640 && geo.size.height >= 520
+            let layout = LayoutMetrics.resolve(size: geo.size, isExternal: isExternal)
             ZStack {
                 Ink.background.ignoresSafeArea()
                 wallpaperLayer
                 VStack(spacing: 0) {
                     HStack(spacing: 0) {
-                        if wide { rail }
-                        pages.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if layout.chrome == .innerLeft { sideRail(leading: true) }
+                        pages
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .environment(\.layoutMetrics, layout)
+                        if layout.chrome == .outerRight { sideRail(leading: false) }
                     }
-                    if !wide { phoneBar }
+                    if layout.showsBottomDock { phoneBar }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .background(ExternalWindowReader { isExternal = $0 })
+            .environment(\.layoutMetrics, layout)
         }
         .scaleEffect(settings.effectiveScale, anchor: .top)
         .sheet(isPresented: $adding) { AddSheet() }
@@ -67,13 +73,15 @@ struct AppShell: View {
         }
     }
 
-    private var rail: some View {
+    private func sideRail(leading: Bool) -> some View {
         VStack(spacing: 4) {
             ForEach(Array(tabs.enumerated()), id: \.offset) { index, item in
                 Button { tab = index } label: {
                     VStack(spacing: 2) {
                         Image(systemName: item.icon).font(.system(size: 20))
                         Text(item.title).font(.system(size: 10, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     .foregroundStyle(tab == index ? Ink.accent : Ink.muted)
                     .frame(maxWidth: .infinity)
@@ -89,9 +97,9 @@ struct AppShell: View {
             .buttonStyle(PressStyle())
             .padding(.bottom, 12)
         }
-        .frame(width: 76)
+        .frame(width: leading ? 88 : 72)
         .background(Ink.elevated)
-        .overlay(alignment: .trailing) { Ink.line.frame(width: 1) }
+        .overlay(alignment: leading ? .trailing : .leading) { Ink.line.frame(width: 1) }
     }
 
     private var phoneBar: some View {
@@ -169,6 +177,9 @@ struct TodayPage: View {
     @State private var day = Self.dayKey(Date())
     @State private var showSummary = false
     @State private var searching = false
+    @State private var scheduleOpen = true
+    @State private var postConfirm: PlanRow? = nil
+    @Environment(\.layoutMetrics) private var layout
     var body: some View {
         let _ = book.localeTick
         let spent = book.spent(in: month)
@@ -180,51 +191,16 @@ struct TodayPage: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 0) {
                         header
-                        if let trip = activeTrip { tripCard(trip).padding(.top, 8) }
-                        Card {
-                            MonthCalendar(month: month, selected: day, marks: marks) { picked in
-                                day = picked
-                                month = String(picked.prefix(7))
-                            }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 10)
+                        if layout.todaySpread {
+                            todaySpread(spent: spent, income: income, cap: cap, thisMonth: thisMonth)
+                        } else {
+                            todayStack(spent: spent, income: income, cap: cap, thisMonth: thisMonth)
                         }
-                        .padding(.top, 12)
-                        Button { showSummary.toggle() } label: {
-                            HStack(spacing: 4) {
-                                Text(showSummary ? (Copy.zh ? "隱藏本月摘要" : "Hide month summary") : (Copy.zh ? "顯示本月摘要" : "Show month summary"))
-                                Image(systemName: "chevron.down").rotationEffect(.degrees(showSummary ? 180 : 0))
-                            }
-                            .font(.system(size: 12, weight: .bold))
-                            .textCase(.uppercase)
-                            .foregroundStyle(Ink.accent)
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
-                        }
-                        .buttonStyle(PressStyle())
-                        if showSummary {
-                            summaryCard(income: income, spent: spent)
-                            if thisMonth {
-                                summaryCard(rows: budgetRows(spent: spent, cap: cap))
-                            }
-                        }
-                        if thisMonth {
-                            Text(Copy.zh ? "本月預算" : "This month’s budget")
-                                .font(.system(size: 15, weight: .heavy))
-                                .textCase(.uppercase)
-                                .foregroundStyle(Ink.accent)
-                                .padding(.horizontal, 20)
-                                .padding(.top, 8)
-                            goalRow(spent: spent, cap: cap)
-                                .padding(.horizontal, 16)
-                                .padding(.top, 8)
-                        }
-                        dayBlock
                     }
                     .padding(.bottom, 96)
                 }
                 .background(Ink.background)
-                if !searching {
+                if !searching, layout.showsBottomDock {
                     Button { adding = true } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 26, weight: .semibold))
@@ -241,6 +217,99 @@ struct TodayPage: View {
                 if searching { SearchCover(open: $searching) }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .confirmationDialog(
+                Copy.zh ? "入帳？" : "Post this?",
+                isPresented: Binding(get: { postConfirm != nil }, set: { if !$0 { postConfirm = nil } }),
+                titleVisibility: .visible,
+                presenting: postConfirm
+            ) { row in
+                Button(Copy.zh ? "入帳" : "Post") { postPlanned(row) }
+                Button(Copy.zh ? "取消" : "Cancel", role: .cancel) { postConfirm = nil }
+            } message: { row in
+                Text(row.title + " · " + Copy.money(row.amount, row.currency))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func todayStack(spent: Double, income: Double, cap: Double, thisMonth: Bool) -> some View {
+        ForEach(tripsOnSelectedDay) { trip in
+            tripCard(trip).padding(.top, 8)
+        }
+        Card {
+            MonthCalendar(month: month, selected: day, marks: marks, plannedMarks: plannedMarks) { picked in
+                day = picked
+                month = String(picked.prefix(7))
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 10)
+        }
+        .padding(.top, 12)
+        monthSummaryBlock(spent: spent, income: income, cap: cap, thisMonth: thisMonth)
+        dayBlock
+    }
+
+    @ViewBuilder
+    private func todaySpread(spent: Double, income: Double, cap: Double, thisMonth: Bool) -> some View {
+        let trips = tripsOnSelectedDay
+        if !trips.isEmpty, !layout.short {
+            ForEach(trips) { trip in
+                tripCard(trip).padding(.top, 8)
+            }
+        }
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 0) {
+                if !trips.isEmpty, layout.short {
+                    ForEach(trips) { trip in tripCard(trip).padding(.top, 8) }
+                }
+                Card {
+                    MonthCalendar(month: month, selected: day, marks: marks, plannedMarks: plannedMarks) { picked in
+                        day = picked
+                        month = String(picked.prefix(7))
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 10)
+                }
+                .padding(.top, 12)
+                monthSummaryBlock(spent: spent, income: income, cap: cap, thisMonth: thisMonth)
+            }
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+            dayBlock
+                .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .padding(.horizontal, 4)
+    }
+
+    @ViewBuilder
+    private func monthSummaryBlock(spent: Double, income: Double, cap: Double, thisMonth: Bool) -> some View {
+        Button { showSummary.toggle() } label: {
+            HStack(spacing: 4) {
+                Text(showSummary ? (Copy.zh ? "隱藏本月摘要" : "Hide month summary") : (Copy.zh ? "顯示本月摘要" : "Show month summary"))
+                Image(systemName: "chevron.down").rotationEffect(.degrees(showSummary ? 180 : 0))
+            }
+            .font(.system(size: 12, weight: .bold))
+            .textCase(.uppercase)
+            .foregroundStyle(Ink.accent)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 44)
+        }
+        .buttonStyle(PressStyle())
+        if showSummary {
+            summaryCard(income: income, spent: spent)
+            if thisMonth {
+                summaryCard(rows: budgetRows(spent: spent, cap: cap))
+            }
+        }
+        if thisMonth {
+            Text(Copy.zh ? "本月預算" : "This month’s budget")
+                .font(.system(size: 15, weight: .heavy))
+                .textCase(.uppercase)
+                .foregroundStyle(Ink.accent)
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+            goalRow(spent: spent, cap: cap)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
         }
     }
 
@@ -307,11 +376,13 @@ struct TodayPage: View {
     }
 
     private func budgetRows(spent: Double, cap: Double) -> [(String, String)] {
-        let left = cap - spent
-        let days = daysLeft()
-        var rows = [(Copy.zh ? "本月尚可花" : "Left to spend", cap > 0 ? Copy.money(left, "HKD") : "—")]
-        if cap > 0, days > 0 {
-            rows.append((Copy.zh ? "每日尚可花 · 尚餘 \(days) 日" : "Per day left · \(days) days left", Copy.money(max(0, left) / Double(days), "HKD")))
+        let a = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
+        var rows = [(Copy.zh ? "本月尚可花" : "Left to spend", cap > 0 ? Copy.money(a.remaining, "HKD") : "—")]
+        if cap > 0, a.daysRemaining > 0 {
+            rows.append((Copy.zh ? "每日尚可花 · 尚餘 \(a.daysRemaining) 日" : "Per day left · \(a.daysRemaining) days left", Copy.money(max(0, a.dailyAllowed), "HKD")))
+        }
+        if a.hold > 0 {
+            rows.append((Copy.zh ? "已預留" : "Reserved", Copy.money(a.hold, "HKD")))
         }
         return rows
     }
@@ -336,7 +407,8 @@ struct TodayPage: View {
     }
 
     private func goalSubtitle(spent: Double, cap: Double) -> String {
-        let expected = expectedSpend()
+        let a = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
+        let expected = a.expected
         let expectedLabel = Copy.zh ? "預計本月開支" : "Expected this month"
         let capLabel = Copy.zh ? "每月上限" : "Monthly total"
         if cap > 0 { return "\(expectedLabel): \(Copy.money(expected, "HKD")) · \(capLabel) \(Copy.money(cap, "HKD"))" }
@@ -344,17 +416,8 @@ struct TodayPage: View {
     }
 
     private func expectedSpend() -> Double {
-        let regular = book.rawRows("recurring").reduce(0.0) { sum, row in
-            let type = (row["type"] as? String) ?? ""
-            guard type == "expense" || (row["countsAsExpense"] as? Bool == true) else { return sum }
-            return sum + book.toHKD(double(row["amount"]), (row["currency"] as? String) ?? "HKD")
-        }
-        let once = book.rawRows("adhocBudgets").reduce(0.0) { sum, row in
-            let when = (row["month"] as? String) ?? (row["date"] as? String) ?? ""
-            guard when.hasPrefix(month), row["paidOn"] == nil else { return sum }
-            return sum + book.toHKD(double(row["amount"]), (row["currency"] as? String) ?? "HKD")
-        }
-        return regular + once
+        let spent = book.spent(in: month)
+        return book.monthBudgetActuals(month: month, spent: spent, cap: book.monthCap).expected
     }
 
     private var dayBlock: some View {
@@ -401,29 +464,42 @@ struct TodayPage: View {
                 }
             }
             if !planned.isEmpty {
-                Text(Copy.zh ? "本月預定" : "Still to come")
-                    .font(.system(size: 15, weight: .heavy))
-                    .textCase(.uppercase)
-                    .foregroundStyle(Ink.accent)
+                Button { scheduleOpen.toggle() } label: {
+                    HStack {
+                        Text(Copy.zh ? "本月預定" : "Still to come")
+                            .font(.system(size: 15, weight: .heavy))
+                            .textCase(.uppercase)
+                            .foregroundStyle(Ink.accent)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .rotationEffect(.degrees(scheduleOpen ? 180 : 0))
+                            .foregroundStyle(Ink.accent)
+                    }
                     .padding(.horizontal, 20)
                     .padding(.top, 18)
-                ForEach(planned) { row in
-                    Button {
-                        book.addTransaction(type: "expense", amount: row.amount, accountId: book.accounts.first { !$0.hidden }?.id ?? "", toAccountId: "", categoryId: row.categoryId, date: row.date, note: row.title)
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(row.title).foregroundStyle(Ink.foreground)
-                                Text(row.date + " · " + row.kind).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(PressStyle())
+                if scheduleOpen {
+                    ForEach(planned) { row in
+                        Button { postConfirm = row } label: {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(row.title).foregroundStyle(Ink.foreground)
+                                    Text(row.date + " · " + row.kind).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                                }
+                                Spacer()
+                                let income = row.txnType == "income"
+                                Text((income ? "+" : "−") + Copy.money(row.amount, row.currency))
+                                    .foregroundStyle(income ? Ink.income : Ink.expense)
+                                    .monospacedDigit()
                             }
-                            Spacer()
-                            Text("−" + Copy.money(row.amount, row.currency)).foregroundStyle(Ink.expense).monospacedDigit()
+                            .padding(.horizontal, 20)
+                            .frame(minHeight: 56)
                         }
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: 56)
+                        .buttonStyle(PressStyle())
+                        Hairline()
                     }
-                    .buttonStyle(PressStyle())
-                    Hairline()
                 }
             }
         }
@@ -463,11 +539,17 @@ struct TodayPage: View {
     private func tripCard(_ trip: Trip) -> some View {
         let split = book.tripMoneySplit(for: trip.id)
         let used = TripsCalc.budgetUsed(spent: split.total, budget: trip.cashBudget)
+        let daySpend = book.transactions.filter { !$0.planned && book.tripId(of: $0.id) == trip.id && $0.date == day && $0.type == "expense" }
+            .reduce(0.0) { $0 + book.toHKD($1.amount, $1.currency) }
+        let dayIndex = tripDayIndex(trip)
+        let ratio = trip.cashBudget > 0 ? min(1, split.paid / trip.cashBudget) : 0
+        let reservedRatio = trip.cashBudget > 0 ? min(1, max(0, split.total - split.paid) / trip.cashBudget) : 0
         return NavigationLink {
             TripDetailView(tripId: trip.id)
         } label: {
             Card {
-                HStack {
+                HStack(spacing: 12) {
+                    Ring(paid: ratio, extra: reservedRatio, size: 44, stroke: 4, tone: Ink.income)
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text(Copy.name(trip.name, trip.nameZh)).font(.system(size: 15, weight: .semibold)).foregroundStyle(Ink.foreground)
@@ -478,9 +560,13 @@ struct TodayPage: View {
                                 .foregroundStyle(Ink.income)
                                 .clipShape(Capsule())
                         }
+                        if let dayIndex {
+                            Text((Copy.zh ? "第 \(dayIndex.0) / \(dayIndex.1) 日" : "Day \(dayIndex.0) of \(dayIndex.1)"))
+                                .font(.system(size: 12, weight: .semibold)).foregroundStyle(Ink.accent)
+                        }
                         Text([trip.destination, "\(trip.start) – \(trip.end)"].filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        Text((Copy.zh ? "已付 " : "Paid ") + Copy.money(split.paid, "HKD") + " · " + (Copy.zh ? "尚餘 " : "Left ") + Copy.money(max(0, used.remaining), "HKD"))
+                        Text((Copy.zh ? "當日 " : "Today ") + Copy.money(daySpend, "HKD") + " · " + (Copy.zh ? "已付 " : "Paid ") + Copy.money(split.paid, "HKD") + " · " + (Copy.zh ? "尚餘 " : "Left ") + Copy.money(max(0, used.remaining), "HKD"))
                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
                     Spacer()
@@ -492,14 +578,49 @@ struct TodayPage: View {
         .buttonStyle(PressStyle())
     }
 
-    private var activeTrip: Trip? {
-        let today = Self.dayKey(Date())
-        return book.trips.first {
-            $0.status != "cancelled" && !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= today && today <= $0.end
+    private func tripDayIndex(_ trip: Trip) -> (Int, Int)? {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        guard let start = f.date(from: trip.start), let end = f.date(from: trip.end), let cur = f.date(from: day) else { return nil }
+        let cal = Calendar.current
+        let total = max(1, (cal.dateComponents([.day], from: start, to: end).day ?? 0) + 1)
+        let idx = max(1, min(total, (cal.dateComponents([.day], from: start, to: cur).day ?? 0) + 1))
+        return (idx, total)
+    }
+
+    private var tripsOnSelectedDay: [Trip] {
+        book.trips.filter {
+            $0.status != "cancelled" && !$0.start.isEmpty && !$0.end.isEmpty && $0.start <= day && day <= $0.end
         }
     }
     private var marks: Set<String> {
         Set(book.transactions.filter { !$0.planned && $0.date.hasPrefix(month) }.map(\.date))
+    }
+    private var plannedMarks: Set<String> {
+        Set(planned.map(\.date)).subtracting(marks)
+    }
+
+    private func postPlanned(_ row: PlanRow) {
+        let account = row.accountId.isEmpty ? (book.accounts.first { !$0.hidden }?.id ?? "") : row.accountId
+        let type = row.txnType == "income" ? "income" : "expense"
+        book.addTransaction(
+            type: type,
+            amount: row.amount,
+            accountId: account,
+            toAccountId: "",
+            categoryId: row.categoryId,
+            date: row.date,
+            note: row.title,
+            recurringId: row.kind.contains("Regular") || row.kind.contains("固定") ? row.sourceId : ""
+        )
+        if row.kind.contains("One-off") || row.kind.contains("一次性") {
+            // mark adhoc paidOn via raw bag when possible
+            var rows = book.rawRows("adhocBudgets")
+            if let idx = rows.firstIndex(where: { RegularsCalc.string($0["id"]) == row.sourceId }) {
+                rows[idx]["paidOn"] = row.date
+                book.replaceRawRows("adhocBudgets", rows)
+            }
+        }
+        postConfirm = nil
     }
     private var dayRows: [Txn] {
         book.transactions.filter { !$0.planned && $0.date == day }
@@ -514,7 +635,8 @@ struct TodayPage: View {
                 let amount = RegularsCalc.number(row["amount"])
                 let title = Copy.name((row["label"] as? String) ?? "", (row["labelZh"] as? String) ?? "")
                 let label = type == "income" ? (Copy.zh ? "固定收入" : "Regular income") : (Copy.zh ? "固定收支" : "Regular")
-                rows.append(PlanRow(id: "r-\(row["id"] as? String ?? next)-\(next)", title: title.isEmpty ? label : title, date: next, amount: type == "income" ? amount : amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: label))
+                let sid = (row["id"] as? String) ?? next
+                rows.append(PlanRow(id: "r-\(sid)-\(next)", title: title.isEmpty ? label : title, date: next, amount: amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: label, txnType: type, sourceId: sid, accountId: (row["accountId"] as? String) ?? ""))
             }
         }
         for row in book.rawRows("adhocBudgets") {
@@ -524,7 +646,8 @@ struct TodayPage: View {
             guard when == month, date.isEmpty || date >= today else { continue }
             let amount = (row["amount"] as? NSNumber)?.doubleValue ?? 0
             let title = Copy.name((row["label"] as? String) ?? "", (row["labelZh"] as? String) ?? "")
-            rows.append(PlanRow(id: "a-\(row["id"] as? String ?? date)", title: title, date: date.isEmpty ? month + "-01" : date, amount: amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: Copy.zh ? "一次性" : "One-off"))
+            let sid = (row["id"] as? String) ?? date
+            rows.append(PlanRow(id: "a-\(sid)", title: title, date: date.isEmpty ? month + "-01" : date, amount: amount, currency: (row["currency"] as? String) ?? "HKD", categoryId: (row["categoryId"] as? String) ?? "", kind: Copy.zh ? "一次性" : "One-off", txnType: "expense", sourceId: sid, accountId: (row["accountId"] as? String) ?? ""))
         }
         return rows.sorted { $0.date < $1.date }
     }
@@ -554,6 +677,9 @@ struct PlanRow: Identifiable {
     var id, title, date: String
     var amount: Double
     var currency, categoryId, kind: String
+    var txnType: String
+    var sourceId: String
+    var accountId: String
 }
 
 struct SearchCover: View {
@@ -790,22 +916,27 @@ struct AssetsPage: View {
                             .font(.system(size: 15, weight: .semibold))
                         Button { creating = true } label: { Image(systemName: "plus").font(.system(size: 22)).frame(width: 44, height: 44) }
                     }.foregroundStyle(Ink.accent)))
-                    VStack(alignment: .leading, spacing: 16) {
-                        HStack {
-                            Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 14)).foregroundStyle(Ink.muted)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
+                    NavigationLink {
+                        ReportDetail(id: "balance")
+                    } label: {
+                        VStack(alignment: .leading, spacing: 16) {
+                            HStack {
+                                Text(Copy.zh ? "淨資產" : "Net worth").font(.system(size: 14)).foregroundStyle(Ink.muted)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.faint)
+                            }
+                            Text(Copy.money(worth.net, "HKD")).font(.system(size: 32, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.foreground)
+                            HStack(spacing: 12) {
+                                worthTile(Copy.zh ? "資產" : "Assets", Copy.money(worth.assets, "HKD"), Ink.income, Color(red: 0.894, green: 0.973, blue: 0.914))
+                                worthTile(Copy.zh ? "負債" : "Liabilities", Copy.money(worth.liab, "HKD"), Ink.expense, Color(red: 1, green: 0.925, blue: 0.925))
+                            }
                         }
-                        Text(Copy.money(worth.net, "HKD")).font(.system(size: 32, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.foreground)
-                        HStack(spacing: 12) {
-                            worthTile(Copy.zh ? "資產" : "Assets", Copy.money(worth.assets, "HKD"), Ink.income, Color(red: 0.894, green: 0.973, blue: 0.914))
-                            worthTile(Copy.zh ? "負債" : "Liabilities", Copy.money(worth.liab, "HKD"), Ink.expense, Color(red: 1, green: 0.925, blue: 0.925))
-                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Ink.elevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
-                    .padding(16)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Ink.elevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .buttonStyle(PressStyle())
                     .padding(.horizontal, 16)
                     .padding(.bottom, 20)
                     ForEach(Copy.groups, id: \.self) { group in
@@ -831,6 +962,20 @@ struct AssetsPage: View {
                             .padding(.horizontal, 16)
                             .padding(.bottom, 20)
                         }
+                    }
+                    let hidden = book.accounts.filter(\.hidden).sorted { $0.sortOrder < $1.sortOrder }
+                    if !hidden.isEmpty {
+                        Text(Copy.zh ? "已隱藏" : "Hidden")
+                            .font(.system(size: 14)).foregroundStyle(Ink.muted)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 8)
+                        VStack(spacing: 8) {
+                            ForEach(hidden) { account in
+                                accountCard(account, Copy.groupFor(account.type))
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 20)
                     }
                 }
                 .padding(.bottom, 24)
@@ -894,33 +1039,44 @@ struct AssetsPage: View {
     }
 
     private func depositCard(_ row: BagRow) -> some View {
-        HStack(spacing: 12) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(red: 0.91, green: 0.973, blue: 0.933))
-                Image(systemName: "banknote").foregroundStyle(Ink.income)
+        let raw = book.rawRows("deposits").first { RegularsCalc.string($0["id"]) == row.id }
+        let amount = RegularsCalc.number(raw?["amount"])
+        let ccy: String = {
+            let c = RegularsCalc.string(raw?["currency"] as Any?, "HKD")
+            return c.isEmpty ? "HKD" : c
+        }()
+        return NavigationLink {
+            ReportDetail(id: "deposits")
+        } label: {
+            HStack(spacing: 12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(red: 0.91, green: 0.973, blue: 0.933))
+                    Image(systemName: "banknote").foregroundStyle(Ink.income)
+                }
+                .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(row.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    Text(Copy.zh ? "定期存款" : "Time deposit").font(.system(size: 11)).foregroundStyle(Ink.muted)
+                }
+                Spacer()
+                Text(Copy.money(book.toHKD(amount, ccy), "HKD"))
+                    .font(.system(size: 16, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.foreground)
+                Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
             }
-            .frame(width: 44, height: 44)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(row.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Text(Copy.zh ? "定期存款" : "Time deposit").font(.system(size: 11)).foregroundStyle(Ink.muted)
-            }
-            Spacer()
+            .padding(12)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .padding(12)
-        .background(Ink.elevated)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .buttonStyle(PressStyle())
     }
 
     private func netParts() -> (assets: Double, liab: Double, net: Double) {
-        var assets = 0.0
-        var liab = 0.0
-        for account in book.accounts where counts(account) {
-            let hkd = book.toHKD(account.balance, account.currency)
-            if hkd >= 0 { assets += hkd } else { liab += -hkd }
-        }
-        return (assets, liab, assets - liab)
+        book.netWorthPartsIncludingOutsideDeposits()
     }
     private func counts(_ account: Account) -> Bool {
+        if account.hidden { return false }
         if account.currency == "MILES" || account.type == "miles" { return false }
         if Copy.groupFor(account.type) == "cash" { return true }
         return account.includeInNetWorth
@@ -1030,8 +1186,16 @@ struct AccountEdit: View {
     @Environment(\.dismiss) private var dismiss
     var account: Account
     @State private var name = ""
+    @State private var nameZh = ""
     @State private var balance = "0"
     @State private var include = true
+    @State private var hidden = false
+    @State private var type = "current"
+    @State private var group = "cash"
+    @State private var currency = "HKD"
+    @State private var holdingSync = ""
+    @State private var fx = ""
+    private let types = ["current", "savings", "credit", "debit", "cash", "investment", "mpf", "property", "mortgage", "loan", "fx", "miles"]
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -1039,42 +1203,127 @@ struct AccountEdit: View {
                 Spacer()
                 Text(Copy.zh ? "帳戶" : "Account").font(.system(size: 17, weight: .semibold))
                 Spacer()
-                Button(Copy.zh ? "儲存" : "Save") {
-                    book.updateAccount(account.id, name: name.isEmpty ? account.name : name, balance: PadMath.resolve(balance), include: include)
-                    dismiss()
-                }.foregroundStyle(Ink.accent)
+                Button(Copy.zh ? "儲存" : "Save") { save() }.foregroundStyle(Ink.accent)
             }
             .padding(16).background(Ink.elevated)
             ScrollView {
                 Card {
-                    TextField(Copy.zh ? "名稱" : "Name", text: $name).padding(16)
+                    field(Copy.zh ? "名稱" : "Name") { TextField("", text: $name).padding(.horizontal, 16).frame(minHeight: 48) }
                     Hairline()
-                    Button { include.toggle() } label: {
-                        HStack {
-                            Text(Copy.zh ? "計入淨資產" : "Include in net worth").foregroundStyle(Ink.foreground)
-                            Spacer()
-                            Image(systemName: include ? "checkmark.circle.fill" : "circle").foregroundStyle(include ? Ink.accent : Ink.faint)
-                        }.padding(16)
-                    }.buttonStyle(PressStyle())
-                }.padding(.top, 12)
-                Text(Copy.money(PadMath.resolve(balance), account.currency))
-                    .font(.system(size: 32, weight: .bold, design: .rounded))
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 20)
-                Button(Copy.zh ? "刪除帳戶" : "Delete account") {
-                    if book.deleteAccount(account.id) { dismiss() }
+                    field(Copy.zh ? "中文名" : "Name (zh)") { TextField("", text: $nameZh).padding(.horizontal, 16).frame(minHeight: 48) }
+                    Hairline()
+                    field(Copy.zh ? "結餘" : "Balance") {
+                        TextField("0", text: $balance).keyboardType(.decimalPad).padding(.horizontal, 16).frame(minHeight: 48)
+                    }
+                    Hairline()
+                    field(Copy.zh ? "貨幣" : "Currency") {
+                        Button { cycleCurrency() } label: {
+                            HStack {
+                                Text(currency).foregroundStyle(Ink.foreground)
+                                Spacer()
+                                Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(Ink.accent)
+                            }.padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
+                    if currency != "HKD" {
+                        Hairline()
+                        field(Copy.zh ? "每單位港元（選填）" : "HKD per unit (optional)") {
+                            TextField("0", text: $fx).keyboardType(.decimalPad).padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
+                    Hairline()
+                    field(Copy.zh ? "類型" : "Type") {
+                        Picker("", selection: $type) {
+                            ForEach(types, id: \.self) { Text($0).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .padding(.horizontal, 12)
+                        .onChange(of: type) { _ in
+                            group = Copy.groupFor(type)
+                            if type == "miles" { include = false }
+                            else if group == "cash" { include = true }
+                        }
+                    }
+                    Hairline()
+                    field(Copy.zh ? "分組" : "Group") {
+                        Picker("", selection: $group) {
+                            ForEach(Copy.groups, id: \.self) { Text(Copy.groupTitle($0)).tag($0) }
+                        }
+                        .pickerStyle(.menu)
+                        .padding(.horizontal, 12)
+                    }
+                    Hairline()
+                    toggleRow(Copy.zh ? "計入淨資產" : "Include in net worth", $include)
+                    Hairline()
+                    toggleRow(Copy.zh ? "隱藏帳戶" : "Hidden", $hidden)
+                    if type == "investment" {
+                        Hairline()
+                        field(Copy.zh ? "持股同步鍵" : "Holding sync key") {
+                            TextField("", text: $holdingSync).padding(.horizontal, 16).frame(minHeight: 48)
+                        }
+                    }
                 }
-                .foregroundStyle(Ink.expense)
-                .padding(.top, 8)
+                .padding(16)
+                Button(role: .destructive) {
+                    if book.deleteAccount(account.id) { dismiss() }
+                } label: {
+                    Text(Copy.zh ? "刪除帳戶" : "Delete account")
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 48)
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 24)
             }
-            AmountKeypad(value: $balance, currency: account.currency, onCurrencyTap: {}, short: true)
+            .background(Ink.background)
         }
-        .background(Ink.background)
         .onAppear {
-            name = Copy.name(account.name, account.nameZh)
-            balance = account.balance == account.balance.rounded() ? String(Int(account.balance)) : String(account.balance)
+            name = account.name
+            nameZh = account.nameZh
+            balance = String(format: "%g", account.balance)
             include = account.includeInNetWorth
+            hidden = account.hidden
+            type = account.type
+            group = account.group.isEmpty ? Copy.groupFor(account.type) : account.group
+            currency = account.currency
+            holdingSync = account.holdingSync
+            fx = account.fxToHkd > 0 ? String(format: "%g", account.fxToHkd) : ""
         }
+    }
+    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.system(size: 12)).foregroundStyle(Ink.muted).padding(.horizontal, 16).padding(.top, 10)
+            content()
+        }
+    }
+    private func toggleRow(_ title: String, _ value: Binding<Bool>) -> some View {
+        Button { value.wrappedValue.toggle() } label: {
+            HStack {
+                Text(title).foregroundStyle(Ink.foreground)
+                Spacer()
+                Image(systemName: value.wrappedValue ? "checkmark.circle.fill" : "circle").foregroundStyle(Ink.accent)
+            }.padding(16)
+        }
+    }
+    private func cycleCurrency() {
+        let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP"]
+        guard let i = codes.firstIndex(of: currency) else { currency = "HKD"; return }
+        currency = codes[(i + 1) % codes.count]
+    }
+    private func save() {
+        book.updateAccount(
+            account.id,
+            name: name.isEmpty ? account.name : name,
+            nameZh: nameZh.isEmpty ? name : nameZh,
+            balance: PadMath.resolve(balance),
+            include: include,
+            type: type,
+            group: group,
+            currency: currency,
+            hidden: hidden,
+            holdingSync: holdingSync,
+            fxToHkd: PadMath.resolve(fx)
+        )
+        dismiss()
     }
 }
 
@@ -1091,6 +1340,9 @@ struct BudgetPage: View {
     @State private var editRegular: RowPick? = nil
     @State private var showAdhocBoard = false
     @State private var showRegularsBoard = false
+    @State private var editCapRow: Cap? = nil
+    @State private var showLeftInfo = false
+    @Environment(\.layoutMetrics) private var layout
     private var month: String { TodayPage.monthKey(Date()) }
     private var rows: [Cap] { book.budgets.filter { $0.id != "b-month-total" }.sorted { $0.sortOrder < $1.sortOrder } }
     private var unusedExpenseCategories: [Cat] {
@@ -1103,9 +1355,11 @@ struct BudgetPage: View {
         let _ = book.localeTick
         let spent = book.spent(in: month)
         let cap = book.monthCap
-        let remain = cap - spent
-        let days = daysLeft()
-        let expected = expectedUse()
+        let actuals = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
+        let remain = actuals.remaining
+        let days = actuals.daysRemaining
+        let expected = actuals.expected
+        NavigationStack {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1118,9 +1372,14 @@ struct BudgetPage: View {
                         .font(.system(size: 40, weight: .heavy))
                         .monospacedDigit()
                         .foregroundStyle(.white)
-                    Text(cap > 0 ? (Copy.zh ? "尚可花" : "Left to spend") : (Copy.zh ? "已用" : "Spent"))
-                        .font(.system(size: 14))
-                        .foregroundStyle(.white.opacity(0.78))
+                    HStack(spacing: 6) {
+                        Text(cap > 0 ? (Copy.zh ? "尚可花" : "Left to spend") : (Copy.zh ? "已用" : "Spent"))
+                            .font(.system(size: 14))
+                            .foregroundStyle(.white.opacity(0.78))
+                        Button { showLeftInfo = true } label: {
+                            Image(systemName: "info.circle").font(.system(size: 14)).foregroundStyle(.white.opacity(0.85))
+                        }
+                    }
                     Text(cap > 0 ? (days > 1 ? (Copy.zh ? "尚餘 \(days) 日" : "\(days) days left") : (Copy.zh ? "最後一日" : "Last day")) : (Copy.zh ? "設定上限" : "Set a cap"))
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.white)
@@ -1172,7 +1431,7 @@ struct BudgetPage: View {
                         .buttonStyle(PressStyle())
                     }
                     HStack(spacing: 8) {
-                        tile(cap > 0 ? (Copy.zh ? "每日尚可花" : "Per day") : (Copy.zh ? "每日平均" : "Daily average"), Copy.money(cap > 0 && days > 0 ? max(0, remain) / Double(days) : (days > 0 ? spent / Double(max(days, 1)) : spent), "HKD"), hot: cap > 0)
+                        tile(cap > 0 ? (Copy.zh ? "每日尚可花" : "Per day") : (Copy.zh ? "每日平均" : "Daily average"), Copy.money(cap > 0 ? max(0, actuals.dailyAllowed) : actuals.avgDaily, "HKD"), hot: cap > 0)
                         tile(Copy.zh ? "預計本月" : "Expected", Copy.money(expected, "HKD"), hot: false)
                     }
                     Button { showBreakdown.toggle() } label: {
@@ -1188,7 +1447,11 @@ struct BudgetPage: View {
                     .buttonStyle(PressStyle())
                     if showBreakdown {
                         Text((Copy.zh ? "已入帳 " : "Posted ") + Copy.money(spent, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
-                        Text((Copy.zh ? "預計 " : "Expected ") + Copy.money(expected, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "已預留固定 " : "Reserved regulars ") + Copy.money(actuals.reserved, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "已預留一次性 " : "Reserved one-offs ") + Copy.money(actuals.reservedAdhoc, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "預計仲會使 " : "Still expected ") + Copy.money(actuals.remainingDisc, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "預計全月 " : "Expected ") + Copy.money(expected, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
+                        Text((Copy.zh ? "平均每日（非固定）" : "Avg daily (non-regular)") + " " + Copy.money(actuals.avgDaily, "HKD")).font(.system(size: 12)).foregroundStyle(Ink.muted)
                     }
                 }
                 .padding(16)
@@ -1205,6 +1468,8 @@ struct BudgetPage: View {
                     }
                     editAdhoc = RowPick(id: id)
                 }
+                wishlistBlock
+                travelBudgetStrip
                 HStack {
                     Text(Copy.zh ? "分類預算" : "By category").font(.system(size: 15, weight: .bold)).foregroundStyle(Ink.foreground)
                     Spacer()
@@ -1263,6 +1528,14 @@ struct BudgetPage: View {
         }
         .background(Ink.background)
         .sheet(isPresented: $addingBudget) { AddBudgetSheet() }
+        .sheet(item: $editCapRow) { cap in CapEditorSheet(cap: cap) }
+        .alert(Copy.zh ? "尚可花" : "Left to spend", isPresented: $showLeftInfo) {
+            Button(Copy.zh ? "好" : "OK", role: .cancel) {}
+        } message: {
+            Text(Copy.zh
+                 ? "尚可花＝上限 − 已入帳 − 已預留（未到期固定收支＋未入帳一次性）。每日尚可花會按餘下日子攤分。"
+                 : "Left to spend = cap − posted − reserved (upcoming regulars + unpaid one-offs). Per-day splits that across remaining days.")
+        }
         .sheet(item: $newRecord) { pick in
             if pick.id == "recurring" { RegularComposerSheet(rowId: nil) }
             else if pick.id == "adhocBudgets" { AdhocComposerSheet(rowId: nil, lockMonth: TodayPage.monthKey(Date())) }
@@ -1317,34 +1590,107 @@ struct BudgetPage: View {
                 .background(Color.black.opacity(0.32).ignoresSafeArea())
             }
         }
+        } // NavigationStack
     }
+    private func wishlistCurrency(_ row: [String: Any]) -> String {
+        let c = RegularsCalc.string(row["currency"], "HKD")
+        return c.isEmpty ? "HKD" : c
+    }
+
+    private var wishlistBlock: some View {
+        let rows = book.rawRows("wishlist").prefix(4)
+        return Group {
+            if !rows.isEmpty {
+                Text(Copy.zh ? "願望清單" : "Wishlist")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(Ink.foreground)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 12)
+                Card {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                        if index > 0 { Hairline() }
+                        HStack {
+                            Text(RegularsCalc.string(row["name"]).isEmpty ? RegularsCalc.string(row["label"]) : RegularsCalc.string(row["name"]))
+                                .foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text(Copy.money(RegularsCalc.number(row["price"]), wishlistCurrency(row))).monospacedDigit()
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
+                    }
+                }
+            }
+        }
+    }
+
+    private var travelBudgetStrip: some View {
+        let year = Int(month.prefix(4)) ?? Calendar.current.component(.year, from: Date())
+        let eff = TripsCalc.effectiveAnnualBudget(annual: book.annualTravelBudget, trips: book.trips, year: year)
+        let ytd = book.trips.filter { $0.start.hasPrefix(String(year)) || $0.end.hasPrefix(String(year)) }
+            .reduce(0.0) { $0 + book.tripMoneySplit(for: $1.id).paid }
+        return NavigationLink {
+            TravelHubView()
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Copy.zh ? "年度旅遊預算" : "Annual travel budget")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Ink.foreground)
+                    Text((Copy.zh ? "已用 " : "Used ") + Copy.money(ytd, "HKD") + " / " + Copy.money(eff.budget, "HKD"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Ink.faint)
+            }
+            .padding(14)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+            .padding(.top, 10)
+        }
+        .buttonStyle(PressStyle())
+    }
+
     private func budgetCapRow(_ cap: Cap, editing: Bool) -> some View {
         let used = book.spent(in: month, category: cap.categoryId)
         let left = cap.monthly - used
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                if editing {
-                    Button { nudge(cap, -1) } label: { Image(systemName: "chevron.up") }
-                    Button { nudge(cap, 1) } label: { Image(systemName: "chevron.down") }
+        return Button {
+            if !editing { editCapRow = cap }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    if editing {
+                        Button { nudge(cap, -1) } label: { Image(systemName: "chevron.up") }
+                        Button { nudge(cap, 1) } label: { Image(systemName: "chevron.down") }
+                    }
+                    Text(title(cap)).foregroundStyle(Ink.foreground)
+                    if !cap.theme.isEmpty {
+                        Text(cap.theme).font(.system(size: 11)).foregroundStyle(Ink.muted)
+                    }
+                    Spacer()
+                    Text(Copy.money(used, "HKD")).foregroundStyle(Ink.foreground).monospacedDigit()
+                    if !editing {
+                        Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
+                    }
                 }
-                Text(title(cap)).foregroundStyle(Ink.foreground)
-                Spacer()
-                Text(Copy.money(used, "HKD")).foregroundStyle(Ink.foreground).monospacedDigit()
-            }
-            Track(value: cap.monthly > 0 ? min(used / max(cap.monthly, 0.01), 1.5) : 0, tint: used > cap.monthly ? Ink.expense : Ink.income)
-            HStack {
-                Text(Copy.zh ? "上限 \(Copy.money(cap.monthly, "HKD"))" : "Cap \(Copy.money(cap.monthly, "HKD"))")
-                Spacer()
-                if cap.monthly > 0 {
-                    Text(left >= 0 ? "\(Copy.leftOfCap) \(Copy.money(left, "HKD"))" : "\(Copy.overCap) \(Copy.money(abs(left), "HKD"))")
-                        .foregroundStyle(left >= 0 ? Ink.income : Ink.expense)
-                    Text(String(format: "· %.0f%% %@", (used / max(cap.monthly, 0.01)) * 100, Copy.ofCap)).foregroundStyle(Ink.muted)
+                Track(value: cap.monthly > 0 ? min(used / max(cap.monthly, 0.01), 1.5) : 0, tint: used > cap.monthly ? Ink.expense : Ink.income)
+                HStack {
+                    Text(Copy.zh ? "上限 \(Copy.money(cap.monthly, "HKD"))" : "Cap \(Copy.money(cap.monthly, "HKD"))")
+                    Spacer()
+                    if cap.monthly > 0 {
+                        Text(left >= 0 ? "\(Copy.leftOfCap) \(Copy.money(left, "HKD"))" : "\(Copy.overCap) \(Copy.money(abs(left), "HKD"))")
+                            .foregroundStyle(left >= 0 ? Ink.income : Ink.expense)
+                        Text(String(format: "· %.0f%% %@", (used / max(cap.monthly, 0.01)) * 100, Copy.ofCap)).foregroundStyle(Ink.muted)
+                    }
                 }
+                .font(.system(size: 12))
+                .foregroundStyle(Ink.muted)
             }
-            .font(.system(size: 12))
-            .foregroundStyle(Ink.muted)
+            .padding(16)
         }
-        .padding(16)
+        .buttonStyle(PressStyle())
+        .disabled(editing)
     }
         private func title(_ cap: Cap) -> String {
         if let cat = book.categories.first(where: { $0.id == cap.categoryId }) { return Copy.name(cat.name, cat.nameZh) }

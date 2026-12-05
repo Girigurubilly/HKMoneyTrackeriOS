@@ -73,6 +73,49 @@ struct DepositBrief: Equatable {
 }
 
 extension DepositInterestCalc {
+    
+    /// Deposits whose principal is not already covered by a linked account balance (web `depositsOutsideBalances`).
+    static func depositsOutsideBalances(
+        deposits: [[String: Any]],
+        accounts: [Account],
+        today: String,
+        toHKD: (Double, String) -> Double
+    ) -> [[String: Any]] {
+        let active = deposits.filter { row in
+            let amount = number(row["amount"])
+            let end = string(row["endDate"])
+            return amount > 0 && (end.isEmpty || end >= today)
+        }
+        var cover: [String: Double] = [:]
+        for a in accounts {
+            if a.hidden || a.currency == "MILES" { continue }
+            cover[a.id, default: 0] += max(0, toHKD(a.balance, a.currency))
+        }
+        var extra: [[String: Any]] = []
+        let sorted = active.sorted { toHKD(number($0["amount"]), string($0["currency"], "HKD")) < toHKD(number($1["amount"]), string($1["currency"], "HKD")) }
+        for d in sorted {
+            let hkd = max(0, toHKD(number(d["amount"]), string(d["currency"], "HKD")))
+            let accountId = string(d["accountId"])
+            if !accountId.isEmpty, let left = cover[accountId], left + 0.5 >= hkd {
+                cover[accountId] = left - hkd
+            } else {
+                extra.append(d)
+            }
+        }
+        return extra
+    }
+
+    static func outsideDepositHkd(
+        deposits: [[String: Any]],
+        accounts: [Account],
+        today: String,
+        toHKD: (Double, String) -> Double
+    ) -> Double {
+        depositsOutsideBalances(deposits: deposits, accounts: accounts, today: today, toHKD: toHKD).reduce(0) { sum, row in
+            sum + max(0, toHKD(number(row["amount"]), string(row["currency"], "HKD")))
+        }
+    }
+
     static func summarize(deposits: [[String: Any]], today: String, toHKD: (Double, String) -> Double) -> DepositSummary {
         let year = String(today.prefix(4))
         var dep = 0.0, intAll = 0.0, realized = 0.0, unrealThis = 0.0, unrealAfter = 0.0

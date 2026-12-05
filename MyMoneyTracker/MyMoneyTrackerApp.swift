@@ -49,13 +49,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     static func locksPortrait(_ window: UIWindow?) -> Bool {
         guard let scene = window?.windowScene else { return false }
+        // External / Duo outer: allow landscape so the right-side toolbar can use the short-wide pose.
         let role = scene.session.role
-        if role == .windowExternalDisplayNonInteractive { return true }
-        if scene.screen != UIScreen.main { return true }
+        if role == .windowExternalDisplayNonInteractive { return false }
+        if scene.screen != UIScreen.main { return false }
         let scale = max(scene.screen.scale, 1)
         let native = scene.screen.nativeBounds
         let w = min(native.width, native.height) / scale
         let h = max(native.width, native.height) / scale
+        // Cover portrait pose stays locked upright; cover landscape is handled by size (outerRight chrome).
         return w >= 440 && w <= 520 && h >= 640 && h <= 740
     }
 

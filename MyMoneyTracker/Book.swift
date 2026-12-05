@@ -6,6 +6,8 @@ struct Account: Identifiable, Hashable {
     var includeInNetWorth: Bool
     var hidden: Bool
     var sortOrder: Int
+    var holdingSync: String
+    var fxToHkd: Double
 }
 
 struct Txn: Identifiable, Hashable {
@@ -20,7 +22,7 @@ struct Cat: Identifiable, Hashable {
 }
 
 struct Cap: Identifiable, Hashable {
-    var id, label, labelZh, categoryId: String
+    var id, label, labelZh, categoryId, theme: String
     var monthly: Double
     var sortOrder: Int
 }
@@ -356,12 +358,30 @@ final class Book: ObservableObject {
         }
     }
 
-    func updateAccount(_ id: String, name: String, balance: Double, include: Bool) {
+    func updateAccount(
+        _ id: String,
+        name: String,
+        nameZh: String? = nil,
+        balance: Double,
+        include: Bool,
+        type: String? = nil,
+        group: String? = nil,
+        currency: String? = nil,
+        hidden: Bool? = nil,
+        holdingSync: String? = nil,
+        fxToHkd: Double? = nil
+    ) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
         accounts[index].name = name
-        accounts[index].nameZh = name
+        accounts[index].nameZh = nameZh ?? name
         accounts[index].balance = balance
         accounts[index].includeInNetWorth = include
+        if let type { accounts[index].type = type }
+        if let group { accounts[index].group = group }
+        if let currency { accounts[index].currency = currency }
+        if let hidden { accounts[index].hidden = hidden }
+        if let holdingSync { accounts[index].holdingSync = holdingSync }
+        if let fxToHkd { accounts[index].fxToHkd = fxToHkd }
         persist()
     }
 
@@ -413,11 +433,20 @@ final class Book: ObservableObject {
         persist()
     }
 
+    func updateBudget(_ id: String, monthly: Double? = nil, theme: String? = nil, label: String? = nil, labelZh: String? = nil) {
+        guard let index = budgets.firstIndex(where: { $0.id == id }) else { return }
+        if let monthly { budgets[index].monthly = monthly }
+        if let theme { budgets[index].theme = theme }
+        if let label { budgets[index].label = label }
+        if let labelZh { budgets[index].labelZh = labelZh }
+        persist()
+    }
+
     func addBudget(categoryId: String, monthly: Double) {
         let id = UUID().uuidString
         let order = (budgets.map(\.sortOrder).max() ?? 0) + 1
         let cat = categories.first { $0.id == categoryId }
-        budgets.append(Cap(id: id, label: cat?.name ?? "", labelZh: cat?.nameZh ?? "", categoryId: categoryId, monthly: monthly, sortOrder: order))
+        budgets.append(Cap(id: id, label: cat?.name ?? "", labelZh: cat?.nameZh ?? "", categoryId: categoryId, theme: "", monthly: monthly, sortOrder: order))
         budgetRaw[id] = [:]
         persist()
     }
@@ -594,7 +623,7 @@ final class Book: ObservableObject {
         let id = UUID().uuidString
         let group = Copy.groupFor(type)
         let order = (accounts.filter { Copy.groupFor($0.type) == group }.map(\.sortOrder).max() ?? -1) + 1
-        accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, group: group, balance: balance, includeInNetWorth: type != "miles", hidden: false, sortOrder: order))
+        accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, group: group, balance: balance, includeInNetWorth: type != "miles", hidden: false, sortOrder: order, holdingSync: "", fxToHkd: 0))
         accountRaw[id] = [:]
         persist()
     }
@@ -657,7 +686,7 @@ final class Book: ObservableObject {
         if let idx = budgets.firstIndex(where: { $0.id == "b-month-total" }) {
             budgets[idx].monthly = value
         } else {
-            budgets.append(Cap(id: "b-month-total", label: "Month", labelZh: "本月", categoryId: "", monthly: value, sortOrder: -1))
+            budgets.append(Cap(id: "b-month-total", label: "Month", labelZh: "本月", categoryId: "", theme: "", monthly: value, sortOrder: -1))
         }
         persist()
     }
@@ -866,7 +895,7 @@ final class Book: ObservableObject {
         let acc = (obj["accounts"] as? [[String: Any]] ?? []).map { dict -> Account in
             let id = str(dict["id"])
             accountRaw[id] = dict
-            return Account(id: id, name: str(dict["name"]), nameZh: str(dict["nameZh"]), type: str(dict["type"]), currency: str(dict["currency"], "HKD"), group: str(dict["group"], Copy.groupFor(str(dict["type"]))), balance: num(dict["balance"]), includeInNetWorth: dict["includeInNetWorth"] as? Bool ?? true, hidden: dict["hidden"] as? Bool ?? false, sortOrder: Int(num(dict["sortOrder"])))
+            return Account(id: id, name: str(dict["name"]), nameZh: str(dict["nameZh"]), type: str(dict["type"]), currency: str(dict["currency"], "HKD"), group: str(dict["group"], Copy.groupFor(str(dict["type"]))), balance: num(dict["balance"]), includeInNetWorth: dict["includeInNetWorth"] as? Bool ?? true, hidden: dict["hidden"] as? Bool ?? false, sortOrder: Int(num(dict["sortOrder"])), holdingSync: str(dict["holdingSync"]), fxToHkd: num(dict["fxToHkd"]))
         }
         let txs = (obj["transactions"] as? [[String: Any]] ?? []).map { dict -> Txn in
             let id = str(dict["id"])
@@ -881,7 +910,7 @@ final class Book: ObservableObject {
         let caps = (obj["budgets"] as? [[String: Any]] ?? []).map { dict -> Cap in
             let id = str(dict["id"])
             budgetRaw[id] = dict
-            return Cap(id: id, label: str(dict["label"]), labelZh: str(dict["labelZh"]), categoryId: str(dict["categoryId"]), monthly: num(dict["monthly"]), sortOrder: Int(num(dict["sortOrder"], 1_000_000)))
+            return Cap(id: id, label: str(dict["label"]), labelZh: str(dict["labelZh"]), categoryId: str(dict["categoryId"]), theme: str(dict["theme"]), monthly: num(dict["monthly"]), sortOrder: Int(num(dict["sortOrder"], 1_000_000)))
         }
         let tripRows = (obj["trips"] as? [[String: Any]] ?? []).map { decodeTrip($0) }
         var fx: [String: Double] = [:]
@@ -905,7 +934,7 @@ final class Book: ObservableObject {
             var d = accountRaw[a.id] ?? [:]
             d["id"] = a.id; d["name"] = a.name; d["nameZh"] = a.nameZh; d["type"] = a.type
             d["currency"] = a.currency; d["balance"] = a.balance; d["includeInNetWorth"] = a.includeInNetWorth
-            d["group"] = a.group; d["hidden"] = a.hidden; d["sortOrder"] = a.sortOrder
+            d["group"] = a.group; d["hidden"] = a.hidden; d["sortOrder"] = a.sortOrder; d["holdingSync"] = a.holdingSync; if a.fxToHkd != 0 { d["fxToHkd"] = a.fxToHkd }
             return d
         }
         snapshot["transactions"] = transactions.map { t -> [String: Any] in
@@ -926,7 +955,7 @@ final class Book: ObservableObject {
         snapshot["budgets"] = budgets.map { b -> [String: Any] in
             var d = budgetRaw[b.id] ?? [:]
             d["id"] = b.id; d["label"] = b.label; d["labelZh"] = b.labelZh; d["categoryId"] = b.categoryId
-            d["monthly"] = b.monthly; d["sortOrder"] = b.sortOrder
+            d["monthly"] = b.monthly; d["sortOrder"] = b.sortOrder; if !b.theme.isEmpty { d["theme"] = b.theme }
             return d
         }
         snapshot["trips"] = trips.map { encodeTrip($0) }

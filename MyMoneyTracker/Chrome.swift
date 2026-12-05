@@ -127,6 +127,7 @@ struct MonthCalendar: View {
     var month: String
     var selected: String
     var marks: Set<String>
+    var plannedMarks: Set<String> = []
     var onPick: (String) -> Void
     var body: some View {
         let cells = Self.cells(month)
@@ -145,9 +146,19 @@ struct MonthCalendar: View {
                                 VStack(spacing: 2) {
                                     Text("\(day)")
                                         .font(.system(size: 15, weight: iso == selected || iso == Self.today ? .semibold : .regular))
-                                    Circle()
-                                        .fill(marks.contains(iso) ? (iso == selected ? Color.white : Ink.accent) : Color.clear)
-                                        .frame(width: 5, height: 5)
+                                    ZStack {
+                                        if marks.contains(iso) {
+                                            Circle()
+                                                .fill(iso == selected ? Color.white : Ink.accent)
+                                                .frame(width: 5, height: 5)
+                                        } else if plannedMarks.contains(iso) {
+                                            Circle()
+                                                .stroke(iso == selected ? Color.white.opacity(0.9) : Ink.accent.opacity(0.7), lineWidth: 1.2)
+                                                .frame(width: 5, height: 5)
+                                        } else {
+                                            Circle().fill(Color.clear).frame(width: 5, height: 5)
+                                        }
+                                    }
                                 }
                                 .foregroundStyle(iso == selected ? Color.white : iso == Self.today ? Ink.accent : Ink.foreground)
                                 .frame(width: 40, height: 44)
