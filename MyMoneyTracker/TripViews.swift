@@ -206,12 +206,14 @@ struct TripDetailView: View {
     @State private var showEditor = false
     @State private var showAddSpend = false
     @State private var dayPick: String? = nil
-    @State private var linkPick: Txn? = nil
+    @State private var heatFocus: String = ""
+    @State private var emptyHint = false
 
     var body: some View {
         let _ = book.localeTick
-        let today = TodayPage.dayKey(Date())
         if let trip = book.trips.first(where: { $0.id == tripId }) {
+            let today = TodayPage.dayKey(Date())
+            let days = TripsCalc.days(start: trip.start, end: trip.end)
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
@@ -247,14 +249,6 @@ struct TripDetailView: View {
                                 .font(.system(size: 12)).foregroundStyle(Ink.muted)
                                 .padding(.horizontal, 16).padding(.bottom, 12)
                         }
-                        if trip.plannerEstimateAmount > 0 {
-                            Hairline()
-                            Text(Copy.zh
-                                 ? "TripPlanner 預計 \(Copy.money(trip.plannerEstimateAmount, "HKD"))（\(trip.plannerEstimateCount) 項）"
-                                 : "TripPlanner estimate \(Copy.money(trip.plannerEstimateAmount, "HKD")) (\(trip.plannerEstimateCount) items)")
-                                .font(.system(size: 12)).foregroundStyle(Ink.muted)
-                                .padding(16)
-                        }
                     }
 
                     let cats = categoryRows(trip)
@@ -273,8 +267,29 @@ struct TripDetailView: View {
                         }
                     }
 
+                    // Web TripHeat — horizontal day intensity strip
+                    if !days.isEmpty {
+                        Text(Copy.zh ? "行程每日花費" : "Daily spend on this trip")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Ink.muted)
+                            .padding(.horizontal, 20)
+                        TripHeatStrip(
+                            tripId: trip.id,
+                            days: days,
+                            today: today,
+                            focusDay: Binding(
+                                get: {
+                                    if !heatFocus.isEmpty { return heatFocus }
+                                    return days.contains(today) ? today : (days.first ?? "")
+                                },
+                                set: { heatFocus = $0 }
+                            ),
+                            emptyHint: $emptyHint,
+                            onOpenDay: { day in dayPick = day }
+                        )
+                    }
+
                     Text(Copy.zh ? "每日" : "Days").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
-                    let days = TripsCalc.days(start: trip.start, end: trip.end)
                     Card {
                         ForEach(Array(days.enumerated()), id: \.element) { idx, day in
                             if idx > 0 { Hairline() }
@@ -332,13 +347,8 @@ struct TripDetailView: View {
                             .background(Ink.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
+                    .buttonStyle(PressStyle())
                     .padding(.horizontal, 16)
-
-                    Button { linkNearest(trip, today: today) } label: {
-                        Text(Copy.zh ? "把今日附近旅費交易連上" : "Link nearby travel txs for today")
-                            .font(.system(size: 14, weight: .semibold)).foregroundStyle(Ink.accent)
-                            .frame(maxWidth: .infinity).padding(.vertical, 8)
-                    }
                 }
                 .padding(.bottom, 24)
             }
@@ -351,6 +361,11 @@ struct TripDetailView: View {
             }
             .sheet(item: Binding(get: { dayPick.map { DayPick(id: $0) } }, set: { dayPick = $0?.id })) { pick in
                 TripDaySheet(tripId: trip.id, day: pick.id)
+            }
+            .onAppear {
+                if heatFocus.isEmpty {
+                    heatFocus = days.contains(today) ? today : (days.first ?? "")
+                }
             }
         } else {
             VStack {
@@ -373,20 +388,132 @@ struct TripDetailView: View {
             .map { (categoryId: $0.categoryId, amount: $0.amount, currency: $0.currency) }
         return TripsCalc.categoryBreakdown(txs: txs, categories: book.categories) { book.toHKD($0, $1) }
     }
+}
 
-    private func linkNearest(_ trip: Trip, today: String) {
-        let travel = book.travelCategoryIds()
-        for tx in book.transactions where !tx.planned && tx.type == "expense" && book.tripId(of: tx.id).isEmpty {
-            let inWindow = TripsCalc.coversDate(trip, date: tx.date) || abs(dayDelta(tx.date, today)) <= 1
-            guard inWindow, travel.contains(tx.categoryId) else { continue }
-            book.linkTrip(tx.id, trip.id)
+/// Port of web `TripHeat` — horizontal day chips tinted by spend intensity.
+struct TripHeatStrip: View {
+    @EnvironmentObject private var book: Book
+    var tripId: String
+    var days: [String]
+    var today: String
+    @Binding var focusDay: String
+    @Binding var emptyHint: Bool
+    var onOpenDay: (String) -> Void
+
+    private var daily: [String: Double] {
+        var map: [String: Double] = [:]
+        for tx in book.transactions where book.tripId(of: tx.id) == tripId && tx.type == "expense" && !tx.planned {
+            map[tx.date, default: 0] += abs(book.toHKD(tx.amount, tx.currency))
+        }
+        return map
+    }
+
+    private var maxSpend: Double {
+        max(1, daily.values.max() ?? 1)
+    }
+
+    var body: some View {
+        let focus = focusDay.isEmpty ? (days.first ?? "") : focusDay
+        let focusAmt = daily[focus] ?? 0
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                HStack(spacing: 4) {
+                    Text(shortDate(focus))
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                    if focus == today {
+                        Text(Copy.zh ? "今日" : "Today")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(Ink.accent)
+                    }
+                }
+                Spacer()
+                Text(Copy.money(focusAmt, "HKD"))
+                    .font(.system(size: 15, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.foreground)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
+
+            if emptyHint {
+                Text(Copy.zh ? "呢日未有開支" : "No spend on this day")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 20)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(days, id: \.self) { iso in
+                        let amt = daily[iso] ?? 0
+                        let heat = amt / maxSpend
+                        let selected = iso == focus
+                        Button {
+                            focusDay = iso
+                            if amt > 0 {
+                                emptyHint = false
+                                onOpenDay(iso)
+                            } else {
+                                emptyHint = true
+                            }
+                        } label: {
+                            VStack(spacing: 2) {
+                                Text(dayNum(iso))
+                                    .font(.system(size: 14, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(heat > 0.55 ? Color.white : Ink.foreground)
+                                    .frame(width: 48, height: 48)
+                                    .background(chipFill(amt: amt, heat: heat))
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                if iso == today {
+                                    Text(Copy.zh ? "今日" : "Today")
+                                        .font(.system(size: 9, weight: .medium))
+                                        .foregroundStyle(Ink.accent)
+                                } else {
+                                    Color.clear.frame(height: 11)
+                                }
+                            }
+                            .padding(2)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .stroke(selected ? Ink.accent : Color.clear, lineWidth: 2)
+                            )
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+            .background(Ink.elevated)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .padding(.horizontal, 16)
         }
     }
 
-    private func dayDelta(_ a: String, _ b: String) -> Int {
-        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
-        guard let da = f.date(from: String(a.prefix(10))), let db = f.date(from: String(b.prefix(10))) else { return 99 }
-        return Calendar.current.dateComponents([.day], from: da, to: db).day ?? 99
+    private func chipFill(amt: Double, heat: Double) -> Color {
+        if amt <= 0 { return Ink.background }
+        // Match web: color-mix expense 20%…90% by heat
+        let alpha = 0.20 + heat * 0.70
+        return Ink.expense.opacity(alpha)
+    }
+
+    private func dayNum(_ iso: String) -> String {
+        guard iso.count >= 10 else { return iso }
+        return String(iso.suffix(2))
+    }
+
+    private func shortDate(_ iso: String) -> String {
+        guard iso.count >= 10 else { return iso }
+        if Copy.zh {
+            let m = Int(iso.dropFirst(5).prefix(2)) ?? 0
+            let d = Int(iso.suffix(2)) ?? 0
+            return "\(m)月\(d)日"
+        }
+        return iso
     }
 }
 
@@ -401,28 +528,49 @@ struct TripDaySheet: View {
     var body: some View {
         let _ = book.localeTick
         let txs = book.transactions.filter { book.tripId(of: $0.id) == tripId && $0.date == day }
-        NavigationStack {
-            List {
-                Section {
-                    Text(Copy.money(book.tripDaySpent(tripId: tripId, day: day), "HKD"))
-                        .font(.system(size: 22, weight: .bold)).monospacedDigit()
-                } header: { Text(day) }
-                Section(Copy.zh ? "當日交易" : "That day") {
-                    if txs.isEmpty {
-                        Text(Copy.zh ? "未有交易" : "No transactions").foregroundStyle(.secondary)
-                    } else {
-                        ForEach(txs) { tx in
-                            HStack {
-                                Text(Copy.name(tx.payee, tx.payeeZh).isEmpty ? tx.note : Copy.name(tx.payee, tx.payeeZh))
-                                Spacer()
-                                Text(Copy.money(tx.amount, tx.currency)).monospacedDigit()
-                            }
+        ComposerEditorPage(
+            title: Copy.zh ? "旅程日" : "Trip day",
+            onCancel: { dismiss() },
+            onSave: nil
+        ) {
+            Text(day)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            Text(Copy.money(book.tripDaySpent(tripId: tripId, day: day), "HKD"))
+                .font(.system(size: 28, weight: .bold))
+                .monospacedDigit()
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+            Text(Copy.zh ? "當日交易" : "That day")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Ink.muted)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            if txs.isEmpty {
+                Text(Copy.zh ? "未有交易" : "No transactions")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 16)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(Array(txs.enumerated()), id: \.element.id) { i, tx in
+                        if i > 0 { Ink.line.frame(height: 1).padding(.leading, 16) }
+                        HStack {
+                            Text(Copy.name(tx.payee, tx.payeeZh).isEmpty ? tx.note : Copy.name(tx.payee, tx.payeeZh))
+                                .foregroundStyle(Ink.foreground)
+                            Spacer()
+                            Text(Copy.money(tx.amount, tx.currency)).monospacedDigit().foregroundStyle(Ink.expense)
                         }
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 48)
                     }
                 }
+                .background(Ink.elevated)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
             }
-            .navigationTitle(Copy.zh ? "旅程日" : "Trip day")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(Copy.zh ? "完成" : "Done") { dismiss() } } }
         }
     }
 }
@@ -496,26 +644,6 @@ struct TripEditorView: View {
             ComposerLabeledRow(label: Copy.zh ? "現金預算（港元）" : "Cash budget (HKD)") {
                 TextField("0", text: $cashBudget).keyboardType(.decimalPad).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent).monospacedDigit()
             }
-
-            Text(Copy.zh ? "TripPlanner（可選）" : "TripPlanner (optional)")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Ink.muted)
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 6)
-            ComposerLabeledRow(label: "plannerId") {
-                TextField("", text: $plannerId).textInputAutocapitalization(.never).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
-            }
-            ComposerLabeledRow(label: Copy.zh ? "計劃標題" : "Planner title") {
-                TextField("", text: $plannerTitle).multilineTextAlignment(.trailing).foregroundStyle(Ink.accent)
-            }
-            Text(Copy.zh
-                 ? "唔會喺 App 入面開網頁或 GitHub；只儲存參考 ID。"
-                 : "The app does not open the web or GitHub; this only stores a reference id.")
-                .font(.system(size: 12))
-                .foregroundStyle(Ink.muted)
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
 
             if tripId != nil {
                 Button(Copy.zh ? "刪除旅程" : "Delete trip", role: .destructive) {
