@@ -53,6 +53,7 @@ final class Book: ObservableObject {
     @Published var budgets: [Cap] = []
     @Published var trips: [Trip] = []
     @Published var rates: [String: Double] = [:]
+    @Published var lastFxSyncAt: String = ""
     @Published var ready = false
     @Published var icloudOn = false
     @Published var status = ""
@@ -843,6 +844,55 @@ final class Book: ObservableObject {
             if !code.isEmpty { fx[code] = num(row["perHkd"], 1) }
         }
         rates = fx
+        if let synced = snapshot["lastFxSyncAt"] as? String {
+            lastFxSyncAt = synced
+        }
+    }
+
+    /// Current fxRates rows as typed structs (for live refresh merge).
+    func fxRateRows() -> [FxRateRow] {
+        rawRows("fxRates").compactMap { row in
+            let code = str(row["currency"])
+            if code.isEmpty { return nil }
+            return FxRateRow(
+                currency: code,
+                perHkd: num(row["perHkd"], 1),
+                asOf: str(row["asOf"]),
+                source: str(row["source"], "manual")
+            )
+        }
+    }
+
+    /// Web `refreshFx` — pull Frankfurter + ER-API and merge into stored rates.
+    @MainActor
+    func refreshFx() async throws {
+        let current = fxRateRows()
+        let pulled = try await FxFetch.fetchLiveFx(current: current)
+        var rows: [[String: Any]] = []
+        for r in pulled.sorted(by: { $0.currency < $1.currency }) {
+            rows.append([
+                "id": r.currency,
+                "currency": r.currency,
+                "perHkd": r.perHkd,
+                "asOf": r.asOf,
+                "source": r.source,
+            ] as [String: Any])
+        }
+        let synced = ISO8601DateFormatter().string(from: Date())
+        snapshot["lastFxSyncAt"] = synced
+        lastFxSyncAt = synced
+        replaceRawRows("fxRates", rows)
+    }
+
+    var defaultCurrency: String {
+        get {
+            let c = str(snapshot["defaultCurrency"], "HKD")
+            return c.isEmpty ? "HKD" : c
+        }
+        set {
+            snapshot["defaultCurrency"] = newValue
+            persist()
+        }
     }
 
     func categoryIcon(_ id: String) -> String { str(catRaw[id]?["icon"]) }
@@ -1375,6 +1425,7 @@ final class Book: ObservableObject {
             let c = str(row["currency"])
             if !c.isEmpty { fx[c] = num(row["perHkd"], 1) }
         }
+        let syncedAt = str(obj["lastFxSyncAt"])
         let applyUI = {
             self.accounts = acc
             self.transactions = txs
@@ -1382,6 +1433,7 @@ final class Book: ObservableObject {
             self.budgets = caps
             self.trips = tripRows
             self.rates = fx
+            self.lastFxSyncAt = syncedAt
         }
         // Must apply synchronously so import→writeSnapshot sees the new rows (main.async raced before).
         if Thread.isMainThread {

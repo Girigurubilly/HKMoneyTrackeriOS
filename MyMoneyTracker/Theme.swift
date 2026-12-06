@@ -48,6 +48,38 @@ enum Copy {
         f.maximumFractionDigits = ccy == "JPY" ? 0 : 2
         return f.string(from: NSNumber(value: n)) ?? String(format: "%.2f", n)
     }
+
+    /// Web `hkdSupplement` — secondary line under a foreign-currency amount.
+    /// Returns nil for HKD / MILES / zero / non-finite (same as web).
+    static func hkdSupplement(
+        amount: Double,
+        currency: String,
+        rates: [String: Double],
+        fxToHkd: Double? = nil,
+        sign: Bool = false
+    ) -> String? {
+        let ccy = currency.uppercased()
+        if ccy == "HKD" || ccy == "MILES" || ccy.isEmpty { return nil }
+        guard amount.isFinite, amount != 0 else { return nil }
+        let hkd = LedgerCalc.toHkd(amount: amount, currency: ccy, rates: rates, fxToHkd: fxToHkd)
+        let absText = money(abs(hkd), "HKD")
+        let text: String
+        if sign {
+            if hkd > 0 { text = "+" + absText }
+            else if hkd < 0 { text = "−" + absText }
+            else { text = absText }
+        } else if hkd < 0 {
+            text = "−" + absText
+        } else {
+            text = absText
+        }
+        return zh ? "約 \(text)" : "≈ \(text)"
+    }
+
+    static let fxCurrencies = [
+        "HKD", "USD", "JPY", "CNY", "TWD", "THB", "GBP", "EUR",
+        "AUD", "SGD", "CHF", "MOP", "KRW", "CAD", "NZD", "INR",
+    ]
     static let groups = ["cash", "credit", "assets", "housing", "loyalty"]
     static func groupTitle(_ id: String) -> String {
         switch id {

@@ -252,4 +252,37 @@ final class CalcLogicTests: XCTestCase {
         XCTAssertEqual(cmp.rows.first { $0.id == "salary" }?.thisYear, 1200)
         XCTAssertEqual(cmp.lastExpense, 50)
     }
+
+    func testFxFetchParseAndHkdSupplement() {
+        let frank: [String: Any] = [
+            "date": "2026-12-06",
+            "rates": ["USD": 0.1282, "JPY": 19.5, "EUR": 0.118],
+        ]
+        let rows = FxFetch.parseFrankfurter(frank)
+        XCTAssertEqual(rows.count, 3)
+        let usd = rows.first { $0.currency == "USD" }!
+        XCTAssertEqual(usd.asOf, "2026-12-06")
+        XCTAssertEqual(usd.source, "frankfurter.dev")
+        XCTAssertEqual(usd.perHkd, 1 / 0.1282, accuracy: 0.0001)
+
+        let er: [String: Any] = [
+            "date": "2026-12-05",
+            "rates": ["TWD": 4.05, "MOP": 1.03, "USD": 0.128],
+        ]
+        let erRows = FxFetch.parseErApi(er)
+        let merged = FxFetch.mergeRates(erRows, rows)
+        // Frankfurter USD wins on overlap
+        let mergedUsd = merged.first { $0.currency == "USD" }!
+        XCTAssertEqual(mergedUsd.source, "frankfurter.dev")
+        XCTAssertTrue(merged.contains { $0.currency == "TWD" })
+
+        let rates = Dictionary(uniqueKeysWithValues: merged.map { ($0.currency, $0.perHkd) })
+        XCTAssertNil(Copy.hkdSupplement(amount: 100, currency: "HKD", rates: rates))
+        XCTAssertNil(Copy.hkdSupplement(amount: 0, currency: "USD", rates: rates))
+        let remark = Copy.hkdSupplement(amount: 100, currency: "USD", rates: rates)
+        XCTAssertNotNil(remark)
+        XCTAssertTrue(remark!.contains("≈") || remark!.contains("約"))
+        let frozen = Copy.hkdSupplement(amount: 100, currency: "USD", rates: rates, fxToHkd: 7.8)
+        XCTAssertNotNil(frozen)
+    }
 }

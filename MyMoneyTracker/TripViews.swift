@@ -328,7 +328,7 @@ struct TripDetailView: View {
                                             .font(.system(size: 12)).foregroundStyle(Ink.muted)
                                     }
                                     Spacer()
-                                    Text(Copy.money(tx.amount, tx.currency)).monospacedDigit().foregroundStyle(tx.type == "income" ? Ink.income : Ink.expense)
+                                    AmountWithHkd(amount: tx.type == "income" ? tx.amount : -tx.amount, currency: tx.currency, sign: true, font: .system(size: 15), color: tx.type == "income" ? Ink.income : Ink.expense)
                                 }
                                 .padding(.horizontal, 16).frame(minHeight: 48)
                                 .contextMenu {
@@ -559,7 +559,7 @@ struct TripDaySheet: View {
                             Text(Copy.name(tx.payee, tx.payeeZh).isEmpty ? tx.note : Copy.name(tx.payee, tx.payeeZh))
                                 .foregroundStyle(Ink.foreground)
                             Spacer()
-                            Text(Copy.money(tx.amount, tx.currency)).monospacedDigit().foregroundStyle(Ink.expense)
+                            AmountWithHkd(amount: -tx.amount, currency: tx.currency, sign: true, font: .system(size: 15), color: Ink.expense)
                         }
                         .padding(.horizontal, 16)
                         .frame(minHeight: 48)

@@ -193,10 +193,13 @@ struct ComposerAccountLine: View {
             .buttonStyle(PressStyle())
             if let onAmount, let amount {
                 Button(action: onAmount) {
-                    Text(displayAmount(amount, currency))
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(amountActive ? Ink.accent : Ink.foreground)
-                        .monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(displayAmount(amount, currency))
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(amountActive ? Ink.accent : Ink.foreground)
+                            .monospacedDigit()
+                        HkdTypingRemark(raw: amount, currency: currency)
+                    }
                 }
             }
         }
@@ -240,10 +243,13 @@ struct ComposerCategoryAmountRow: View {
             }
             .buttonStyle(PressStyle())
             Button(action: onAmount) {
-                Text(displayAmount(amount, currency))
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundStyle(active ? Ink.accent : Ink.foreground)
-                    .monospacedDigit()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(displayAmount(amount, currency))
+                        .font(.system(size: 20, weight: .bold))
+                        .foregroundStyle(active ? Ink.accent : Ink.foreground)
+                        .monospacedDigit()
+                    HkdTypingRemark(raw: amount, currency: currency)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -269,10 +275,13 @@ struct ComposerAmountOnlyRow: View {
             Text(amount.isEmpty || amount == "0" ? placeholder : "")
                 .foregroundStyle(Ink.muted)
             Spacer()
-            Text(displayAmount(amount, currency))
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(active ? Ink.accent : Ink.foreground)
-                .monospacedDigit()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(displayAmount(amount, currency))
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundStyle(active ? Ink.accent : Ink.foreground)
+                    .monospacedDigit()
+                HkdTypingRemark(raw: amount, currency: currency)
+            }
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 52)

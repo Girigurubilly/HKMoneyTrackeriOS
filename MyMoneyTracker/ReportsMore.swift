@@ -1884,38 +1884,132 @@ struct FxEditor: View {
     @EnvironmentObject private var book: Book
     @State private var code = "USD"
     @State private var rate = ""
+    @State private var busy = false
+    @State private var note = ""
+
+    private var shown: [(code: String, per: Double)] {
+        book.rates.keys.sorted().map { ($0, book.rates[$0] ?? 0) }
+    }
+
+    private var asOf: String {
+        book.fxRateRows().map(\.asOf).filter { !$0.isEmpty }.sorted().last ?? ""
+    }
+
+    private var syncedLabel: String {
+        if book.lastFxSyncAt.isEmpty {
+            return Copy.zh ? "尚未同步" : "Not synced yet"
+        }
+        return formatFxSync(book.lastFxSyncAt)
+    }
+
     var body: some View {
+        let _ = book.localeTick
         VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(Copy.zh ? "僅供參考，信用卡實際匯率可能不同。" : "Indicative only. Card rates can differ.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                Spacer(minLength: 8)
+                Button {
+                    Task { await refresh() }
+                } label: {
+                    if busy {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Text(Copy.zh ? "更新匯率" : "Refresh rates")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Ink.accent)
+                    }
+                }
+                .disabled(busy)
+                .frame(minHeight: 44)
+            }
+            .padding(.horizontal, 16)
+
             Card {
-                ForEach(book.rates.keys.sorted(), id: \.self) { item in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(Copy.zh ? "預設交易貨幣" : "Default transaction currency")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Ink.accent)
+                    Text(Copy.zh
+                         ? "新增交易或固定收支項目時預設使用。每次仍可改選其他貨幣。"
+                         : "Used when adding a transaction or scheduled item. You can still pick another currency on each entry.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                    Picker("", selection: Binding(
+                        get: { book.defaultCurrency },
+                        set: { book.defaultCurrency = $0 }
+                    )) {
+                        ForEach(Copy.fxCurrencies, id: \.self) { c in
+                            Text(c).tag(c)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 4)
+                    Text(syncLine)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                        .padding(.top, 4)
+                }
+                .padding(16)
+            }
+
+            if !note.isEmpty {
+                Text(note)
+                    .font(.system(size: 12))
+                    .foregroundStyle(note.contains("無法") || note.lowercased().contains("could") ? Ink.expense : Ink.income)
+                    .padding(.horizontal, 20)
+            }
+
+            Card {
+                ForEach(shown, id: \.code) { item in
                     Button {
-                        code = item
-                        rate = String(format: "%g", book.rates[item] ?? 0)
+                        code = item.code
+                        rate = String(format: "%g", item.per)
                     } label: {
                         HStack(spacing: 12) {
-                            Text(Self.flag(item)).font(.system(size: 22))
+                            Text(Self.flag(item.code)).font(.system(size: 22))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(item).foregroundStyle(Ink.foreground)
-                                Text(Copy.zh ? "1 \(item) → 港元" : "1 \(item) → HKD").font(.system(size: 11)).foregroundStyle(Ink.muted)
+                                Text(item.code).foregroundStyle(Ink.foreground)
+                                Text(Copy.zh ? "1 \(item.code) → 港元" : "1 \(item.code) → HKD")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(Ink.muted)
                             }
                             Spacer()
-                            Text(String(format: "%.4f", book.rates[item] ?? 0)).monospacedDigit().foregroundStyle(Ink.foreground)
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(String(format: "%.4f", item.per))
+                                    .monospacedDigit()
+                                    .foregroundStyle(Ink.foreground)
+                                Text("HKD").font(.system(size: 11)).foregroundStyle(Ink.muted)
+                            }
                         }
-                        .padding(.horizontal, 16).frame(minHeight: 56)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: 56)
                     }
                     .buttonStyle(PressStyle())
                 }
             }
+
             Card {
                 HStack {
                     Text(code).foregroundStyle(Ink.foreground)
-                    TextField(Copy.zh ? "1 \(code) → 港元" : "1 \(code) → HKD", text: $rate).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    TextField(Copy.zh ? "1 \(code) → 港元" : "1 \(code) → HKD", text: $rate)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
                 }
                 .padding(16)
             }
             Button(Copy.zh ? "儲存匯率" : "Save rate") {
-                let row: [String: Any] = ["id": code, "currency": code, "perHkd": Double(rate.replacingOccurrences(of: ",", with: "")) ?? 0, "source": "manual"]
+                let row: [String: Any] = [
+                    "id": code,
+                    "currency": code,
+                    "perHkd": Double(rate.replacingOccurrences(of: ",", with: "")) ?? 0,
+                    "source": "manual",
+                    "asOf": TodayPage.dayKey(Date()),
+                ]
                 book.saveRow("fxRates", row)
+                note = Copy.zh ? "已儲存 \(code)。" : "Saved \(code)."
             }
             .foregroundStyle(Color.white)
             .frame(maxWidth: .infinity)
@@ -1925,6 +2019,46 @@ struct FxEditor: View {
             .padding(.horizontal, 16)
         }
     }
+
+    private var syncLine: String {
+        var parts: [String] = []
+        if !asOf.isEmpty {
+            parts.append((Copy.zh ? "截至 " : "As of ") + asOf)
+        }
+        parts.append((Copy.zh ? "上次同步" : "Last synced") + ": " + syncedLabel)
+        return parts.joined(separator: " · ")
+    }
+
+    private func refresh() async {
+        if busy { return }
+        busy = true
+        note = ""
+        defer { busy = false }
+        do {
+            try await book.refreshFx()
+            note = Copy.zh ? "已更新匯率。" : "Rates updated."
+        } catch {
+            note = Copy.zh ? "無法更新匯率。" : "Could not update rates."
+        }
+    }
+
+    private func formatFxSync(_ iso: String) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        var date = f.date(from: iso)
+        if date == nil {
+            f.formatOptions = [.withInternetDateTime]
+            date = f.date(from: iso)
+        }
+        guard let date else { return String(iso.prefix(16)) }
+        let out = DateFormatter()
+        out.locale = Locale(identifier: Copy.zh ? "zh_HK" : "en_HK")
+        out.timeZone = TimeZone(identifier: "Asia/Hong_Kong")
+        out.dateStyle = .medium
+        out.timeStyle = .short
+        return out.string(from: date)
+    }
+
     private static func flag(_ code: String) -> String {
         switch code {
         case "USD": return "🇺🇸"
@@ -1937,6 +2071,12 @@ struct FxEditor: View {
         case "AUD": return "🇦🇺"
         case "CAD": return "🇨🇦"
         case "HKD": return "🇭🇰"
+        case "THB": return "🇹🇭"
+        case "CHF": return "🇨🇭"
+        case "MOP": return "🇲🇴"
+        case "KRW": return "🇰🇷"
+        case "NZD": return "🇳🇿"
+        case "INR": return "🇮🇳"
         default: return "💱"
         }
     }

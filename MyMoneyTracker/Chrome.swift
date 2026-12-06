@@ -43,6 +43,81 @@ struct PressStyle: ButtonStyle {
     }
 }
 
+
+/// Web `AmountWithHkd` — primary foreign amount with ≈/約 HKD underneath.
+struct AmountWithHkd: View {
+    @EnvironmentObject private var book: Book
+    var amount: Double
+    var currency: String
+    var fxToHkd: Double? = nil
+    var sign: Bool = false
+    var font: Font = .system(size: 16, weight: .semibold)
+    var color: Color = Ink.foreground
+    var align: HorizontalAlignment = .trailing
+
+    private var primary: String {
+        let absText = Copy.money(abs(amount), currency)
+        if sign {
+            if amount > 0 { return "+" + absText }
+            if amount < 0 { return "−" + absText }
+            return absText
+        }
+        if amount < 0 { return "−" + absText }
+        return Copy.money(amount, currency)
+    }
+
+    var body: some View {
+        let _ = book.localeTick
+        VStack(alignment: align, spacing: 2) {
+            Text(primary)
+                .font(font)
+                .monospacedDigit()
+                .foregroundStyle(color)
+            if let remark = Copy.hkdSupplement(
+                amount: amount,
+                currency: currency,
+                rates: book.rates,
+                fxToHkd: fxToHkd,
+                sign: sign
+            ) {
+                Text(remark)
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.muted)
+            }
+        }
+    }
+}
+
+/// Live HKD remark under a typing amount (composer / account balance).
+struct HkdTypingRemark: View {
+    @EnvironmentObject private var book: Book
+    var raw: String
+    var currency: String
+    var fxToHkd: Double? = nil
+
+    var body: some View {
+        let _ = book.localeTick
+        Group {
+            if let remark = remarkText {
+                Text(remark)
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(Ink.muted)
+            }
+        }
+    }
+
+    private var remarkText: String? {
+        Copy.hkdSupplement(
+            amount: PadMath.resolve(raw),
+            currency: currency,
+            rates: book.rates,
+            fxToHkd: fxToHkd
+        )
+    }
+}
+
 enum PadTone { case num, op, fn }
 
 struct AmountKeypad: View {
@@ -456,6 +531,10 @@ struct AddSheet: View {
             toAccountId = book.accounts.first { $0.type == "mortgage" }?.id
                 ?? moneyAccounts(book).first { $0.id != accountId }?.id ?? ""
         }
+        if currency == "HKD" {
+            let d = book.defaultCurrency
+            if !d.isEmpty { currency = d }
+        }
         if let acc = book.accounts.first(where: { $0.id == accountId }), acc.currency != "MILES", kind != "miles" {
             currency = acc.currency
         }
@@ -524,7 +603,7 @@ struct AddSheet: View {
         ComposerChoiceSheet(
             title: Copy.zh ? "貨幣" : "Currency",
             selectedId: currency,
-            items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+            items: Copy.fxCurrencies.map { ComposerChoiceItem(id: $0, title: $0) },
             onCancel: { pickCurrency = false },
             onSelect: { currency = $0; pickCurrency = false }
         )

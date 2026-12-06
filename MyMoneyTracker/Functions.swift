@@ -637,7 +637,7 @@ struct RecordEdit: View {
             }
             return opts
         case "currency":
-            return [("HKD", "HKD"), ("USD", "USD"), ("CNY", "CNY"), ("JPY", "JPY"), ("EUR", "EUR"), ("GBP", "GBP")]
+            return Copy.fxCurrencies.map { ($0, $0) }
         case "status":
             return [("planning", Copy.zh ? "計劃" : "Planning"), ("booked", Copy.zh ? "已訂" : "Booked"), ("done", Copy.zh ? "完成" : "Done")]
         case "livingMode":
@@ -650,7 +650,7 @@ struct RecordEdit: View {
         ["date", "nextDate", "start", "end", "startDate", "endDate", "month"].contains(key)
     }
     private func cycleCurrency() {
-        let codes = ["HKD", "USD", "CNY", "JPY", "EUR", "GBP"]
+        let codes = Copy.fxCurrencies
         let current = values["currency"] ?? "HKD"
         let index = codes.firstIndex(of: current) ?? 0
         values["currency"] = codes[(index + 1) % codes.count]

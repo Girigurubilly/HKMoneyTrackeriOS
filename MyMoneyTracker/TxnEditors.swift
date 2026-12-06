@@ -219,7 +219,7 @@ struct AdhocComposerSheet: View {
         ComposerChoiceSheet(
             title: Copy.zh ? "貨幣" : "Currency",
             selectedId: currency,
-            items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+            items: Copy.fxCurrencies.map { ComposerChoiceItem(id: $0, title: $0) },
             onCancel: { pickCurrency = false },
             onSelect: { currency = $0; pickCurrency = false }
         )
@@ -428,10 +428,13 @@ struct RegularComposerSheet: View {
                         Text(Copy.zh ? "利息" : "Interest").foregroundStyle(Ink.muted)
                         Spacer()
                         Button { amountField = "interest" } label: {
-                            Text(displayAmount(interest, currency))
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(amountField == "interest" ? Ink.accent : Ink.foreground)
-                                .monospacedDigit()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text(displayAmount(interest, currency))
+                                    .font(.system(size: 17, weight: .semibold))
+                                    .foregroundStyle(amountField == "interest" ? Ink.accent : Ink.foreground)
+                                    .monospacedDigit()
+                                HkdTypingRemark(raw: interest, currency: currency)
+                            }
                         }
                     }
                     .padding(.horizontal, 16)
@@ -484,7 +487,7 @@ struct RegularComposerSheet: View {
             ComposerChoiceSheet(
                 title: Copy.zh ? "貨幣" : "Currency",
                 selectedId: currency,
-                items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+                items: Copy.fxCurrencies.map { ComposerChoiceItem(id: $0, title: $0) },
                 onCancel: { pickCurrency = false },
                 onSelect: { currency = $0; pickCurrency = false }
             )

@@ -496,9 +496,13 @@ struct TodayPage: View {
                                 }
                                 Spacer()
                                 let income = row.txnType == "income"
-                                Text((income ? "+" : "−") + Copy.money(row.amount, row.currency))
-                                    .foregroundStyle(income ? Ink.income : Ink.expense)
-                                    .monospacedDigit()
+                                AmountWithHkd(
+                                    amount: income ? row.amount : -row.amount,
+                                    currency: row.currency,
+                                    sign: true,
+                                    font: .system(size: 16, weight: .regular),
+                                    color: income ? Ink.income : Ink.expense
+                                )
                             }
                             .padding(.horizontal, 20)
                             .frame(minHeight: 56)
@@ -867,14 +871,33 @@ struct TxLine: View {
     @EnvironmentObject private var book: Book
     let tx: Txn
     var body: some View {
+        let transfer = tx.type == "transfer"
+        let spend = tx.type == "expense"
+        let signedAmt: Double = {
+            if transfer { return tx.amount }
+            if spend { return -tx.amount }
+            return tx.amount
+        }()
+        let tone: Color = {
+            if transfer { return Ink.muted }
+            if spend { return Ink.expense }
+            return Ink.income
+        }()
+        let fx = book.txnFxToHkd(of: tx.id)
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.foreground).lineLimit(1)
                 Text(meta).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(1)
             }
-            Spacer()
-            Text(signed).font(.system(size: 16, weight: .semibold)).monospacedDigit()
-                .foregroundStyle(tx.type == "income" ? Ink.income : tx.type == "expense" ? Ink.expense : Ink.foreground)
+            Spacer(minLength: 8)
+            AmountWithHkd(
+                amount: signedAmt,
+                currency: tx.currency,
+                fxToHkd: fx > 0 ? fx : nil,
+                sign: !transfer,
+                font: .system(size: 16, weight: .semibold),
+                color: tone
+            )
         }
         .padding(.horizontal, 16)
         .frame(minHeight: 56)
@@ -893,12 +916,6 @@ struct TxLine: View {
         }
         if let cat = book.categories.first(where: { $0.id == tx.categoryId }) { return Copy.name(cat.name, cat.nameZh) }
         return book.accounts.first { $0.id == tx.accountId }.map { Copy.name($0.name, $0.nameZh) } ?? ""
-    }
-    private var signed: String {
-        let n = Copy.money(tx.amount, tx.currency)
-        if tx.type == "income" { return "+" + n }
-        if tx.type == "expense" { return "−" + n }
-        return n
     }
 }
 
@@ -995,7 +1012,10 @@ struct TxDetail: View {
                     Text(Copy.zh ? "本金" : "Principal").foregroundStyle(Ink.muted)
                     Spacer()
                     Button { amountField = "principal" } label: {
-                        Text(displayAmount(principal, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "principal" ? Ink.accent : Ink.foreground).monospacedDigit()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(displayAmount(principal, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "principal" ? Ink.accent : Ink.foreground).monospacedDigit()
+                            HkdTypingRemark(raw: principal, currency: currency)
+                        }
                     }
                 }
                 .padding(.horizontal, 16).frame(minHeight: 44)
@@ -1004,7 +1024,10 @@ struct TxDetail: View {
                     Text(Copy.zh ? "利息" : "Interest").foregroundStyle(Ink.muted)
                     Spacer()
                     Button { amountField = "interest" } label: {
-                        Text(displayAmount(interest, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "interest" ? Ink.accent : Ink.foreground).monospacedDigit()
+                        VStack(alignment: .trailing, spacing: 2) {
+                            Text(displayAmount(interest, currency)).font(.system(size: 17, weight: .semibold)).foregroundStyle(amountField == "interest" ? Ink.accent : Ink.foreground).monospacedDigit()
+                            HkdTypingRemark(raw: interest, currency: currency)
+                        }
                     }
                 }
                 .padding(.horizontal, 16).frame(minHeight: 44)
@@ -1207,7 +1230,7 @@ struct TxDetail: View {
         ComposerChoiceSheet(
             title: Copy.zh ? "貨幣" : "Currency",
             selectedId: currency,
-            items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+            items: Copy.fxCurrencies.map { ComposerChoiceItem(id: $0, title: $0) },
             onCancel: { pickCurrency = false },
             onSelect: { currency = $0; pickCurrency = false }
         )
@@ -1356,10 +1379,12 @@ struct AssetsPage: View {
                 Text(accountMeta(account)).font(.system(size: 11)).foregroundStyle(Ink.muted).lineLimit(1)
             }
             Spacer(minLength: 8)
-            Text(Copy.money(account.balance, account.currency))
-                .font(.system(size: 16, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(account.balance < 0 ? Ink.expense : Ink.foreground)
+            AmountWithHkd(
+                amount: account.balance,
+                currency: account.currency,
+                font: .system(size: 16, weight: .semibold),
+                color: account.balance < 0 ? Ink.expense : Ink.foreground
+            )
             if editing {
                 Menu { ForEach(Copy.groups, id: \.self) { g in Button(Copy.groupTitle(g)) { book.place(account.id, before: nil, group: g) } } } label: {
                     Image(systemName: "arrow.left.arrow.right").frame(width: 32, height: 44)
@@ -1395,10 +1420,12 @@ struct AssetsPage: View {
                     Text(Copy.zh ? "定期存款" : "Time deposit").font(.system(size: 11)).foregroundStyle(Ink.muted)
                 }
                 Spacer()
-                Text(Copy.money(book.toHKD(amount, ccy), "HKD"))
-                    .font(.system(size: 16, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(Ink.foreground)
+                AmountWithHkd(
+                    amount: amount,
+                    currency: ccy,
+                    font: .system(size: 16, weight: .semibold),
+                    color: Ink.foreground
+                )
                 Image(systemName: "chevron.right").font(.system(size: 12)).foregroundStyle(Ink.faint)
             }
             .padding(12)
@@ -1595,15 +1622,18 @@ struct AccountComposerSheet: View {
             Button {
                 if type != "miles" { showPad = true }
             } label: {
-                HStack {
+                HStack(alignment: .center) {
                     Text(Copy.zh ? "結餘" : "Balance")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Ink.muted)
                     Spacer()
-                    Text(displayAmount(balance, keypadCcy))
-                        .font(.system(size: 20, weight: .bold))
-                        .foregroundStyle(showPad && type != "miles" ? Ink.accent : Ink.foreground)
-                        .monospacedDigit()
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(displayAmount(balance, keypadCcy))
+                            .font(.system(size: 20, weight: .bold))
+                            .foregroundStyle(showPad && type != "miles" ? Ink.accent : Ink.foreground)
+                            .monospacedDigit()
+                        HkdTypingRemark(raw: balance, currency: keypadCcy)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .frame(minHeight: 56)
@@ -1677,7 +1707,7 @@ struct AccountComposerSheet: View {
             ComposerChoiceSheet(
                 title: Copy.zh ? "貨幣" : "Currency",
                 selectedId: currency,
-                items: ["HKD", "USD", "CNY", "EUR", "GBP", "JPY"].map { ComposerChoiceItem(id: $0, title: $0) },
+                items: Copy.fxCurrencies.map { ComposerChoiceItem(id: $0, title: $0) },
                 onCancel: { pickCurrency = false },
                 onSelect: { currency = $0; pickCurrency = false }
             )

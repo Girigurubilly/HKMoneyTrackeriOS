@@ -46,6 +46,7 @@
 		A1C000000000000000000090 /* CategoryIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000091 /* CategoryIcons.swift */; };
 		A1C000000000000000000065 /* QuoteFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000075 /* QuoteFetch.swift */; };
 		A1C0000000000000000000A0 /* LedgerCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0000000000000000000A1 /* LedgerCalc.swift */; };
+		A1C0000000000000000000B0 /* FxFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0000000000000000000B1 /* FxFetch.swift */; };
 		A1T000000000000000000001 /* CalcLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1T000000000000000000011 /* CalcLogicTests.swift */; };
 		A1T000000000000000000002 /* RoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1T000000000000000000012 /* RoundTripTests.swift */; };
 /* End PBXBuildFile section */
@@ -93,6 +94,7 @@
 		A1C000000000000000000091 /* CategoryIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryIcons.swift; sourceTree = "<group>"; };
 		A1C000000000000000000075 /* QuoteFetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/QuoteFetch.swift; sourceTree = "<group>"; };
 		A1C0000000000000000000A1 /* LedgerCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/LedgerCalc.swift; sourceTree = "<group>"; };
+		A1C0000000000000000000B1 /* FxFetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/FxFetch.swift; sourceTree = "<group>"; };
 		A1T000000000000000000010 /* MyMoneyTrackerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyMoneyTrackerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A1T000000000000000000011 /* CalcLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalcLogicTests.swift; sourceTree = "<group>"; };
 		A1T000000000000000000012 /* RoundTripTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoundTripTests.swift; sourceTree = "<group>"; };
@@ -153,6 +155,7 @@
 				A1C000000000000000000015 /* LifePlanCalc.swift */,
 				A1C000000000000000000016 /* WebSnapshotIO.swift */,
 				A1C0000000000000000000A1 /* LedgerCalc.swift */,
+				A1C0000000000000000000B1 /* FxFetch.swift */,
 				A1C000000000000000000017 /* PlanningViews.swift */,
 				A1000000000000000000001B /* BookMigrator.swift */,
 				A1000000000000000000001C /* Chrome.swift */,
@@ -327,6 +330,7 @@
 				A1C000000000000000000005 /* LifePlanCalc.swift in Sources */,
 				A1C000000000000000000006 /* WebSnapshotIO.swift in Sources */,
 				A1C0000000000000000000A0 /* LedgerCalc.swift in Sources */,
+				A1C0000000000000000000B0 /* FxFetch.swift in Sources */,
 				A1C000000000000000000007 /* PlanningViews.swift in Sources */,
 				A1000000000000000000002B /* BookMigrator.swift in Sources */,
 				A1000000000000000000002C /* Chrome.swift in Sources */,
