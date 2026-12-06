@@ -61,6 +61,7 @@ struct ReportsPage: View {
 struct ReportDetail: View {
     @EnvironmentObject private var book: Book
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.layoutMetrics) private var layout
     var id: String
     @State private var spendPreset = "month"
     @State private var spendTab = "expense"
@@ -1306,6 +1307,7 @@ struct ReportDetail: View {
         let paidPct = m.map { $0.startDate.isEmpty ? MortgageCalc.loanPrincipalProgress($0) : MortgageCalc.loanTimeProgress($0, today: today) } ?? 0
         let stress = m.map { MortgageCalc.stressRows($0) } ?? []
         let proj = m.map { MortgageCalc.projection12($0, today: today) } ?? []
+        let showBalance = layout.roomy
         return VStack(alignment: .leading, spacing: 12) {
             Card {
                 HStack(alignment: .top) {
@@ -1380,13 +1382,31 @@ struct ReportDetail: View {
 
                 Text(Copy.zh ? "未來 12 期" : "Next 12 payments").font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
                 Card {
-                    ForEach(Array(proj.enumerated()), id: \.offset) { i, row in
-                        if i > 0 { Hairline() }
+                    HStack {
+                        Text(Copy.zh ? "月份" : "Month")
+                            .frame(width: 64, alignment: .leading)
+                        Text(Copy.zh ? "本金" : "Principal")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        Text(Copy.zh ? "利息" : "Interest")
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        if showBalance {
+                            Text(Copy.zh ? "尚欠" : "Balance")
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Ink.muted)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 28)
+                    ForEach(Array(proj.enumerated()), id: \.offset) { _, row in
+                        Hairline()
                         HStack {
                             Text(row.month).frame(width: 64, alignment: .leading).foregroundStyle(Ink.muted)
                             Text(Copy.money(row.principal, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).monospacedDigit()
                             Text(Copy.money(row.interest, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).foregroundStyle(Ink.expense).monospacedDigit()
-                            Text(Copy.money(row.balance, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).font(.system(size: 12)).monospacedDigit()
+                            if showBalance {
+                                Text(Copy.money(row.balance, "HKD")).frame(maxWidth: .infinity, alignment: .trailing).font(.system(size: 12)).monospacedDigit()
+                            }
                         }
                         .font(.system(size: 13)).padding(.horizontal, 12).frame(minHeight: 36)
                     }

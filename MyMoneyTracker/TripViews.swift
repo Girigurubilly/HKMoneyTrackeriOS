@@ -75,8 +75,6 @@ struct TravelHubView: View {
                     .padding(.horizontal, 20).padding(.top, 8)
                 ForEach(groups.past) { trip in tripCard(trip, today: today) }
             }
-
-            TripPlannerHandoffCard()
         }
         .sheet(isPresented: $showEditor) {
             TripEditorView(tripId: editId)

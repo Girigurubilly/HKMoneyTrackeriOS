@@ -347,13 +347,21 @@ struct TodayPage: View {
     }
 
     private func summaryLine(_ label: String, _ value: String, _ tone: Color) -> some View {
-        HStack {
-            Text(label).foregroundStyle(Ink.foreground)
-            Spacer()
-            Text(value).font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(tone)
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(label)
+                .foregroundStyle(Ink.foreground)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(value)
+                .font(.system(size: 16, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(tone)
+                .fixedSize()
+                .multilineTextAlignment(.trailing)
         }
         .padding(.horizontal, 16)
-        .frame(minHeight: 48)
+        .padding(.vertical, 10)
+        .frame(minHeight: 48, alignment: .center)
     }
 
     private func budgetRows(spent: Double, cap: Double) -> [(String, String)] {
@@ -375,30 +383,42 @@ struct TodayPage: View {
 
     private func goalRow(spent: Double, cap: Double) -> some View {
         let tone: Color = cap > 0 && spent > cap ? Ink.expense : cap > 0 && spent > cap * 0.9 ? Ink.watch : Ink.income
-        return HStack(spacing: 12) {
+        let a = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
+        let expected = a.expected
+        let expectedLabel = Copy.zh ? "預計本月開支" : "Expected this month"
+        let capLabel = Copy.zh ? "每月上限" : "Monthly total"
+        return HStack(alignment: .top, spacing: 12) {
             ZStack {
                 Ring(paid: cap > 0 ? spent / cap : 0, size: 40, stroke: 3, tone: tone)
                 Image(systemName: "wallet.pass").font(.system(size: 13)).foregroundStyle(tone)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(Copy.zh ? "本月開支" : "Expense this month").font(.system(size: 15, weight: .medium)).foregroundStyle(Ink.foreground)
-                Text(goalSubtitle(spent: spent, cap: cap)).font(.system(size: 12)).foregroundStyle(Ink.muted).lineLimit(2)
+                Text(Copy.zh ? "本月開支" : "Expense this month")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Ink.foreground)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text("\(expectedLabel): \(Copy.money(expected, "HKD"))")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Ink.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                if cap > 0 {
+                    Text("\(capLabel) \(Copy.money(cap, "HKD"))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Ink.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Spacer(minLength: 8)
-            Text(Copy.money(spent, "HKD")).font(.system(size: 18, weight: .semibold)).monospacedDigit().foregroundStyle(Ink.foreground)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(Copy.money(spent, "HKD"))
+                .font(.system(size: 18, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Ink.foreground)
+                .fixedSize()
+                .layoutPriority(1)
         }
         .padding(14)
         .background(Ink.elevated)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private func goalSubtitle(spent: Double, cap: Double) -> String {
-        let a = book.monthBudgetActuals(month: month, spent: spent, cap: cap)
-        let expected = a.expected
-        let expectedLabel = Copy.zh ? "預計本月開支" : "Expected this month"
-        let capLabel = Copy.zh ? "每月上限" : "Monthly total"
-        if cap > 0 { return "\(expectedLabel): \(Copy.money(expected, "HKD")) · \(capLabel) \(Copy.money(cap, "HKD"))" }
-        return "\(expectedLabel): \(Copy.money(max(expected, spent), "HKD"))"
     }
 
     private func expectedSpend() -> Double {
