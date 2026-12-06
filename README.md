@@ -1,6 +1,6 @@
 # MoneyTracker（我的錢途）
 
-> **Temporary:** iCloud Drive sync is off (`LedgerStore.iCloudEnabled = false`). Ledger is local Application Support only. Re-enable by flipping that flag and restoring iCloud entitlements.
+> **Temporary:** iCloud Drive sync is off (`LedgerStore.iCloudEnabled = false`). Ledger is local Application Support only. **JSON document-picker export remains the backup path** until a later sync decision (do not expect Drive sync in this PR). Re-enable iCloud only by flipping that flag and restoring entitlements when Billy asks.
 
 
 iPhone / iPhone Duo 的 SwiftUI App，畫面唔再用網頁。

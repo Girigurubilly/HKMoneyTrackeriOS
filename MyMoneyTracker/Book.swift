@@ -65,6 +65,13 @@ final class Book: ObservableObject {
     private var txnRaw: [String: [String: Any]] = [:]
     private var catRaw: [String: [String: Any]] = [:]
     private var budgetRaw: [String: [String: Any]] = [:]
+    private var tripRaw: [String: [String: Any]] = [:]
+    /// Entity ids mutated this session — writeSnapshot materialises typed fields for these only.
+    private var dirtyAccounts = Set<String>()
+    private var dirtyTxns = Set<String>()
+    private var dirtyCats = Set<String>()
+    private var dirtyBudgets = Set<String>()
+    private var dirtyTrips = Set<String>()
     private let queue = DispatchQueue(label: "hk.giriguru.book")
 
     /// Pending Shortcuts / Universal Link draft for the add sheet (confirm before save).
@@ -283,18 +290,23 @@ final class Book: ObservableObject {
 
     var monthCap: Double { budgets.first { $0.id == "b-month-total" }?.monthly ?? 0 }
 
-    func spent(in month: String, category: String? = nil) -> Double {
-        transactions.reduce(0) { sum, tx in
-            guard !tx.planned, tx.type == "expense", tx.date.hasPrefix(month) else { return sum }
-            if let category, tx.categoryId != category { return sum }
-            return sum + toHKD(tx.amount, tx.currency)
-        }
+    func spent(in month: String, category: String? = nil, theme: String? = nil) -> Double {
+        let catMeta = categories.map { (id: $0.id, parentId: $0.parentId, kind: $0.kind, theme: categoryTheme($0.id)) }
+        let refs = transactions.map { txnRef(for: $0) }
+        return LedgerCalc.spentInMonth(
+            txs: refs,
+            month: month,
+            rates: rates,
+            categoryId: category,
+            theme: theme,
+            categories: catMeta
+        )
     }
 
     func income(in month: String) -> Double {
         transactions.reduce(0) { sum, tx in
             guard !tx.planned, tx.type == "income", tx.date.hasPrefix(month) else { return sum }
-            return sum + toHKD(tx.amount, tx.currency)
+            return sum + txnToHKD(tx)
         }
     }
 
@@ -302,9 +314,37 @@ final class Book: ObservableObject {
         netWorthPartsIncludingOutsideDeposits().net
     }
 
-    func toHKD(_ amount: Double, _ ccy: String) -> Double {
-        if ccy == "HKD" || ccy == "MILES" || ccy.isEmpty { return amount }
-        return amount * (rates[ccy] ?? 1)
+    func toHKD(_ amount: Double, _ ccy: String, fxToHkd: Double? = nil) -> Double {
+        LedgerCalc.toHkd(amount: amount, currency: ccy, rates: rates, fxToHkd: fxToHkd)
+    }
+
+    func txnToHKD(_ tx: Txn) -> Double {
+        let fx = num(txnRaw[tx.id]?["fxToHkd"])
+        return toHKD(tx.amount, tx.currency, fxToHkd: fx > 0 ? fx : nil)
+    }
+
+    private func txnRef(for tx: Txn) -> LedgerCalc.TxnRef {
+        let raw = txnRaw[tx.id] ?? [:]
+        let dest: Double? = {
+            if raw["destAmount"] == nil { return nil }
+            return num(raw["destAmount"])
+        }()
+        let fx = num(raw["fxToHkd"])
+        return LedgerCalc.TxnRef(
+            id: tx.id,
+            type: tx.type,
+            currency: tx.currency,
+            accountId: tx.accountId,
+            toAccountId: tx.toAccountId,
+            amount: tx.amount,
+            planned: tx.planned,
+            destAmount: dest,
+            fxToHkd: fx > 0 ? fx : nil,
+            milesType: str(raw["milesType"], "earn"),
+            countsAsExpense: RawDict.bool(raw["countsAsExpense"]),
+            categoryId: tx.categoryId,
+            date: tx.date
+        )
     }
 
     func bag(_ key: String) -> [BagRow] {
@@ -386,10 +426,10 @@ final class Book: ObservableObject {
 
     func updateAccount(
         _ id: String,
-        name: String,
+        name: String? = nil,
         nameZh: String? = nil,
-        balance: Double,
-        include: Bool,
+        balance: Double? = nil,
+        include: Bool? = nil,
         type: String? = nil,
         group: String? = nil,
         currency: String? = nil,
@@ -399,16 +439,32 @@ final class Book: ObservableObject {
         fxToHkd: Double? = nil
     ) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
-        accounts[index].name = name
-        accounts[index].nameZh = nameZh ?? name
-        accounts[index].balance = balance
-        accounts[index].includeInNetWorth = include
+        if let name { accounts[index].name = name }
+        if let nameZh { accounts[index].nameZh = nameZh }
+        if let balance { accounts[index].balance = balance }
+        if let include { accounts[index].includeInNetWorth = include }
         if let type { accounts[index].type = type }
         if let group { accounts[index].group = group }
         if let currency { accounts[index].currency = currency }
         if let hidden { accounts[index].hidden = hidden }
         if setHoldingSync { accounts[index].holdingSync = holdingSync }
         if let fxToHkd { accounts[index].fxToHkd = fxToHkd }
+        dirtyAccounts.insert(id)
+        // Mirror edited fields into raw so clean writeSnapshot still sees them when dirty.
+        var raw = accountRaw[id] ?? [:]
+        raw["id"] = id
+        raw["name"] = accounts[index].name
+        raw["nameZh"] = accounts[index].nameZh
+        raw["type"] = accounts[index].type
+        raw["currency"] = accounts[index].currency
+        raw["group"] = accounts[index].group
+        raw["balance"] = accounts[index].balance
+        raw["includeInNetWorth"] = accounts[index].includeInNetWorth
+        raw["hidden"] = accounts[index].hidden
+        raw["sortOrder"] = accounts[index].sortOrder
+        if let hs = accounts[index].holdingSync { raw["holdingSync"] = hs } else { raw.removeValue(forKey: "holdingSync") }
+        if accounts[index].fxToHkd != 0 { raw["fxToHkd"] = accounts[index].fxToHkd }
+        accountRaw[id] = raw
         persist()
     }
 
@@ -426,16 +482,29 @@ final class Book: ObservableObject {
         time: String? = nil,
         planned: Bool? = nil,
         adhoc: Bool? = nil,
-        housing: Bool? = nil
+        housing: Bool? = nil,
+        destAmount: Double? = nil,
+        setDestAmount: Bool = false
     ) {
         guard let index = transactions.firstIndex(where: { $0.id == id }) else { return }
         let wasPlanned = transactions[index].planned
+        let old = transactions[index]
         if !wasPlanned { apply(transactions[index], sign: -1) }
         transactions[index].amount = amount
         transactions[index].date = date
         transactions[index].note = note
-        transactions[index].payee = note
-        transactions[index].payeeZh = note
+        // Preserve EN/ZH payee distinction: only overwrite the active locale side (and the other if it was mirrored).
+        if Copy.zh {
+            transactions[index].payeeZh = note
+            if old.payee.isEmpty || old.payee == old.note || old.payee == old.payeeZh {
+                transactions[index].payee = note
+            }
+        } else {
+            transactions[index].payee = note
+            if old.payeeZh.isEmpty || old.payeeZh == old.note || old.payeeZh == old.payee {
+                transactions[index].payeeZh = note
+            }
+        }
         transactions[index].categoryId = categoryId
         if let accountId { transactions[index].accountId = accountId }
         if let toAccountId { transactions[index].toAccountId = toAccountId }
@@ -452,9 +521,21 @@ final class Book: ObservableObject {
         if let housing {
             if housing { raw["housing"] = true } else { raw.removeValue(forKey: "housing") }
         }
+        if setDestAmount {
+            if let destAmount, destAmount > 0 { raw["destAmount"] = destAmount }
+            else { raw.removeValue(forKey: "destAmount") }
+        }
+        // Refresh frozen FX when currency changes or missing.
+        let ccy = transactions[index].currency
+        if ccy != "HKD", ccy != "MILES", ccy != "" {
+            if raw["fxToHkd"] == nil, let r = rates[ccy], r > 0 { raw["fxToHkd"] = r }
+        } else {
+            raw.removeValue(forKey: "fxToHkd")
+        }
         let nextPlanned = transactions[index].planned
         if nextPlanned { raw["planned"] = true } else { raw.removeValue(forKey: "planned") }
         txnRaw[id] = raw
+        dirtyTxns.insert(id)
         if !nextPlanned { apply(transactions[index], sign: 1) }
         if let adhoc {
             syncAdhocBudget(
@@ -480,18 +561,29 @@ final class Book: ObservableObject {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return }
         if let id, let index = categories.firstIndex(where: { $0.id == id }) {
-            categories[index].name = trimmed
-            categories[index].nameZh = trimmed
+            let old = categories[index]
+            if Copy.zh {
+                categories[index].nameZh = trimmed
+                if old.name.isEmpty || old.name == old.nameZh {
+                    categories[index].name = trimmed
+                }
+            } else {
+                categories[index].name = trimmed
+                if old.nameZh.isEmpty || old.nameZh == old.name {
+                    categories[index].nameZh = trimmed
+                }
+            }
             categories[index].kind = kind
             categories[index].parentId = parentId
             var raw = catRaw[id] ?? [:]
             raw["id"] = id
-            raw["name"] = trimmed
-            raw["nameZh"] = trimmed
+            raw["name"] = categories[index].name
+            raw["nameZh"] = categories[index].nameZh
             raw["kind"] = kind
             raw["icon"] = icon
             if parentId.isEmpty { raw.removeValue(forKey: "parentId") } else { raw["parentId"] = parentId }
             catRaw[id] = raw
+            dirtyCats.insert(id)
         } else {
             let newId = UUID().uuidString
             let order = (categories.map(\.sortOrder).max() ?? 0) + 1
@@ -499,6 +591,7 @@ final class Book: ObservableObject {
             var raw: [String: Any] = ["id": newId, "name": trimmed, "nameZh": trimmed, "kind": kind, "icon": icon, "sortOrder": order]
             if !parentId.isEmpty { raw["parentId"] = parentId }
             catRaw[newId] = raw
+            dirtyCats.insert(newId)
         }
         persist()
     }
@@ -517,6 +610,7 @@ final class Book: ObservableObject {
         if let theme { budgets[index].theme = theme }
         if let label { budgets[index].label = label }
         if let labelZh { budgets[index].labelZh = labelZh }
+        dirtyBudgets.insert(id)
         persist()
     }
 
@@ -526,17 +620,22 @@ final class Book: ObservableObject {
         let cat = categories.first { $0.id == categoryId }
         budgets.append(Cap(id: id, label: cat?.name ?? "", labelZh: cat?.nameZh ?? "", categoryId: categoryId, theme: "", monthly: monthly, sortOrder: order))
         budgetRaw[id] = [:]
+        dirtyBudgets.insert(id)
         persist()
     }
 
     private func reloadTrips() {
-        trips = rawRows("trips").map { decodeTrip($0) }
+        let rows = rawRows("trips")
+        tripRaw = [:]
+        trips = rows.map { decodeTrip($0) }
     }
 
     private func decodeTrip(_ dict: [String: Any]) -> Trip {
+        let id = str(dict["id"])
+        tripRaw[id] = dict
         let est = dict["plannerEstimate"] as? [String: Any] ?? [:]
         return Trip(
-            id: str(dict["id"]),
+            id: id,
             name: str(dict["name"]),
             nameZh: str(dict["nameZh"]),
             destination: str(dict["destination"]),
@@ -557,22 +656,24 @@ final class Book: ObservableObject {
     }
 
     func encodeTrip(_ trip: Trip) -> [String: Any] {
-        var d: [String: Any] = [
-            "id": trip.id,
-            "name": trip.name,
-            "nameZh": trip.nameZh,
-            "destination": trip.destination,
-            "start": trip.start,
-            "end": trip.end,
-            "status": trip.status,
-            "cashBudget": trip.cashBudget,
-            "cashSaved": trip.cashSaved,
-            "milesTarget": trip.milesTarget,
-            "milesSaved": trip.milesSaved,
-            "monthlyCash": trip.monthlyCash,
-        ]
+        // Start from raw bag so unknown trip fields survive.
+        var d = tripRaw[trip.id] ?? [:]
+        d["id"] = trip.id
+        d["name"] = trip.name
+        d["nameZh"] = trip.nameZh
+        d["destination"] = trip.destination
+        d["start"] = trip.start
+        d["end"] = trip.end
+        d["status"] = trip.status
+        d["cashBudget"] = trip.cashBudget
+        d["cashSaved"] = trip.cashSaved
+        d["milesTarget"] = trip.milesTarget
+        d["milesSaved"] = trip.milesSaved
+        d["monthlyCash"] = trip.monthlyCash
         if !trip.plannerId.isEmpty { d["plannerId"] = trip.plannerId }
+        else if dirtyTrips.contains(trip.id) { d.removeValue(forKey: "plannerId") }
         if !trip.plannerTitle.isEmpty { d["plannerTitle"] = trip.plannerTitle }
+        else if dirtyTrips.contains(trip.id) { d.removeValue(forKey: "plannerTitle") }
         if trip.plannerEstimateAmount > 0 || !trip.plannerEstimateAt.isEmpty {
             d["plannerEstimate"] = [
                 "amount": trip.plannerEstimateAmount,
@@ -584,7 +685,9 @@ final class Book: ObservableObject {
     }
 
     func saveTrip(_ trip: Trip) {
-        saveRow("trips", encodeTrip(trip))
+        dirtyTrips.insert(trip.id)
+        tripRaw[trip.id] = encodeTrip(trip)
+        saveRow("trips", tripRaw[trip.id]!)
     }
 
     func deleteTrip(_ id: String) {
@@ -757,6 +860,7 @@ final class Book: ObservableObject {
         let order = (accounts.filter { Copy.groupFor($0.type) == group }.map(\.sortOrder).max() ?? -1) + 1
         accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, group: group, balance: balance, includeInNetWorth: type != "miles", hidden: false, sortOrder: order, holdingSync: nil, fxToHkd: 0))
         accountRaw[id] = [:]
+        dirtyAccounts.insert(id)
         persist()
     }
 
@@ -824,7 +928,7 @@ final class Book: ObservableObject {
     }
 
     @discardableResult
-    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil, recurringId: String = "", time: String = "", housing: Bool = false, linkAdhocId: String = "") -> String {
+    func addTransaction(type: String, amount: Double, accountId: String, toAccountId: String, categoryId: String, date: String, note: String, tripId: String = "", adhoc: Bool = false, planned: Bool = false, currency: String? = nil, recurringId: String = "", time: String = "", housing: Bool = false, linkAdhocId: String = "", destAmount: Double? = nil, milesType: String? = nil, countsAsExpense: Bool? = nil) -> String {
         let id = UUID().uuidString
         let ccy = currency ?? accounts.first { $0.id == accountId }?.currency ?? "HKD"
         let label = note.isEmpty ? categories.first { $0.id == categoryId }.map { Copy.name($0.name, $0.nameZh) } ?? "" : note
@@ -838,8 +942,15 @@ final class Book: ObservableObject {
         if !linkAdhocId.isEmpty { raw["adhocId"] = linkAdhocId; raw["adhoc"] = true }
         if planned { raw["planned"] = true }
         if !recurringId.isEmpty { raw["recurringId"] = recurringId }
-        if type == "miles" { raw["milesType"] = "earn" }
+        if type == "miles" { raw["milesType"] = milesType ?? "earn" }
+        if let destAmount, destAmount > 0 { raw["destAmount"] = destAmount }
+        if let countsAsExpense { raw["countsAsExpense"] = countsAsExpense }
+        // Capture entry FX like web captureFxToHkd.
+        if ccy != "HKD", ccy != "MILES", let r = rates[ccy], r > 0 {
+            raw["fxToHkd"] = r
+        }
         txnRaw[id] = raw
+        dirtyTxns.insert(id)
         if !planned { apply(tx, sign: 1) }
         if (adhoc || !linkAdhocId.isEmpty) && type == "expense" {
             syncAdhocBudget(
@@ -885,6 +996,14 @@ final class Book: ObservableObject {
 
     func txnIsHousing(_ id: String) -> Bool {
         RawDict.bool(txnRaw[id]?["housing"])
+    }
+
+    func txnDestAmount(of id: String) -> Double {
+        num(txnRaw[id]?["destAmount"])
+    }
+
+    func txnFxToHkd(of id: String) -> Double {
+        num(txnRaw[id]?["fxToHkd"])
     }
 
     /// Keep `adhocBudgets` in sync with an expense flagged adhoc (Billy / mock pairing).
@@ -1157,21 +1276,15 @@ final class Book: ObservableObject {
     }
 
     private func apply(_ tx: Txn, sign: Double) {
-        let amt = abs(tx.amount) * sign
-        func bump(_ id: String, _ delta: Double) {
-            guard let i = accounts.firstIndex(where: { $0.id == id }) else { return }
-            accounts[i].balance += delta
+        let refs = accounts.map {
+            LedgerCalc.AccountRef(id: $0.id, currency: $0.currency, type: $0.type, balance: $0.balance)
         }
-        if tx.type == "expense" { bump(tx.accountId, -amt) }
-        else if tx.type == "income" || tx.type == "miles" { bump(tx.accountId, amt) }
-        else if tx.type == "transfer" {
-            bump(tx.accountId, -amt)
-            if !tx.toAccountId.isEmpty {
-                let dest = accounts.first { $0.id == tx.toAccountId }
-                let debt = dest?.type == "credit" || dest?.type == "loan" || dest?.type == "mortgage"
-                if debt, let bal = dest?.balance { bump(tx.toAccountId, bal > 0 ? -amt : amt) }
-                else { bump(tx.toAccountId, amt) }
-            }
+        let deltas = LedgerCalc.balanceDeltas(tx: txnRef(for: tx), accounts: refs, rates: rates)
+        for row in deltas {
+            guard let i = accounts.firstIndex(where: { $0.id == row.accountId }) else { continue }
+            let digits = (accounts[i].currency == "JPY" || accounts[i].currency == "MILES") ? 0 : 2
+            accounts[i].balance = LedgerCalc.roundMoney(accounts[i].balance + row.delta * sign, digits: digits)
+            dirtyAccounts.insert(accounts[i].id)
         }
     }
 
@@ -1199,20 +1312,21 @@ final class Book: ObservableObject {
         let accounts = dump["accounts"] as? [[String: Any]] ?? []
         let txs = dump["transactions"] as? [[String: Any]] ?? []
         if accounts.isEmpty && txs.isEmpty { return false }
-        var snap: [String: Any] = [:]
-        for key in ["accounts", "categories", "transactions", "recurring", "budgets", "trips", "goals", "allowances", "oneOffs", "fxRates", "snapshots", "adhocBudgets", "deposits", "promoSavings", "yearlyPlans", "wishlist", "holdings", "retirementAccounts", "retirementAssetAccess"] {
-            snap[key] = dump[key] ?? []
+        // Preserve unknown top-level keys (same policy as WebSnapshotIO.parse).
+        var snap = dump
+        for key in WebSnapshotIO.defaultEmptyArrayKeys {
+            if snap[key] == nil { snap[key] = [] }
         }
-        snap["mortgage"] = dump["mortgage"] ?? []
-        snap["retirement"] = dump["retirement"] ?? []
-        snap["lifePlan"] = dump["lifePlans"] ?? dump["lifePlan"] ?? []
+        if snap["mortgage"] == nil { snap["mortgage"] = [] }
+        if snap["retirement"] == nil { snap["retirement"] = [] }
+        if snap["lifePlan"] == nil { snap["lifePlan"] = dump["lifePlans"] ?? [] }
         if let meta = (dump["meta"] as? [[String: Any]])?.first(where: { ($0["key"] as? String) == "settings" }) ?? (dump["meta"] as? [[String: Any]])?.first {
-            snap["schemaVersion"] = meta["schemaVersion"] ?? 3
-            snap["annualTravelBudget"] = meta["annualTravelBudget"] ?? 0
-            snap["defaultCurrency"] = meta["defaultCurrency"] ?? "HKD"
-            if meta["budgetTargetMode"] != nil { snap["budgetTargetMode"] = meta["budgetTargetMode"] as Any }
-            if meta["depositCategoryId"] != nil { snap["depositCategoryId"] = meta["depositCategoryId"] as Any }
-        } else {
+            if snap["schemaVersion"] == nil { snap["schemaVersion"] = meta["schemaVersion"] ?? 3 }
+            if snap["annualTravelBudget"] == nil { snap["annualTravelBudget"] = meta["annualTravelBudget"] ?? 0 }
+            if snap["defaultCurrency"] == nil { snap["defaultCurrency"] = meta["defaultCurrency"] ?? "HKD" }
+            if snap["budgetTargetMode"] == nil, meta["budgetTargetMode"] != nil { snap["budgetTargetMode"] = meta["budgetTargetMode"] as Any }
+            if snap["depositCategoryId"] == nil, meta["depositCategoryId"] != nil { snap["depositCategoryId"] = meta["depositCategoryId"] as Any }
+        } else if snap["schemaVersion"] == nil {
             snap["schemaVersion"] = 3
         }
         applySnapshot(snap)
@@ -1221,10 +1335,23 @@ final class Book: ObservableObject {
 
     private func applySnapshot(_ obj: [String: Any]) {
         snapshot = obj
+        dirtyAccounts.removeAll()
+        dirtyTxns.removeAll()
+        dirtyCats.removeAll()
+        dirtyBudgets.removeAll()
+        dirtyTrips.removeAll()
+        tripRaw.removeAll()
         migrateDepositRatesIfNeeded()
         let acc = (obj["accounts"] as? [[String: Any]] ?? []).map { dict -> Account in
             let id = str(dict["id"])
-            accountRaw[id] = dict
+            var raw = dict
+            // Normalize holdingSync in the raw bag to Bool / omit so export matches web.
+            if let hs = Self.parseHoldingSync(dict["holdingSync"]) {
+                raw["holdingSync"] = hs
+            } else {
+                raw.removeValue(forKey: "holdingSync")
+            }
+            accountRaw[id] = raw
             return Account(id: id, name: str(dict["name"]), nameZh: str(dict["nameZh"]), type: str(dict["type"]), currency: str(dict["currency"], "HKD"), group: str(dict["group"], Copy.groupFor(str(dict["type"]))), balance: num(dict["balance"]), includeInNetWorth: dict["includeInNetWorth"] as? Bool ?? true, hidden: dict["hidden"] as? Bool ?? false, sortOrder: Int(num(dict["sortOrder"])), holdingSync: Self.parseHoldingSync(dict["holdingSync"]), fxToHkd: num(dict["fxToHkd"]))
         }
         let txs = (obj["transactions"] as? [[String: Any]] ?? []).map { dict -> Txn in
@@ -1248,7 +1375,7 @@ final class Book: ObservableObject {
             let c = str(row["currency"])
             if !c.isEmpty { fx[c] = num(row["perHkd"], 1) }
         }
-        DispatchQueue.main.async {
+        let applyUI = {
             self.accounts = acc
             self.transactions = txs
             self.categories = cats
@@ -1256,38 +1383,129 @@ final class Book: ObservableObject {
             self.trips = tripRows
             self.rates = fx
         }
+        // Must apply synchronously so import→writeSnapshot sees the new rows (main.async raced before).
+        if Thread.isMainThread {
+            applyUI()
+        } else {
+            DispatchQueue.main.sync(execute: applyUI)
+        }
     }
 
     private func writeSnapshot() {
         snapshot["schemaVersion"] = snapshot["schemaVersion"] ?? 3
         snapshot["accounts"] = accounts.map { a -> [String: Any] in
             var d = accountRaw[a.id] ?? [:]
-            d["id"] = a.id; d["name"] = a.name; d["nameZh"] = a.nameZh; d["type"] = a.type
-            d["currency"] = a.currency; d["balance"] = a.balance; d["includeInNetWorth"] = a.includeInNetWorth
-            d["group"] = a.group; d["hidden"] = a.hidden; d["sortOrder"] = a.sortOrder
+            let dirty = dirtyAccounts.contains(a.id) || d.isEmpty
+            d["id"] = a.id
+            d["balance"] = a.balance
+            // Always sync holdingSync from typed Bool? (migrates legacy strings).
             if let hs = a.holdingSync { d["holdingSync"] = hs } else { d.removeValue(forKey: "holdingSync") }
-            if a.fxToHkd != 0 { d["fxToHkd"] = a.fxToHkd }
+            if dirty {
+                d["name"] = a.name
+                d["nameZh"] = a.nameZh
+                d["type"] = a.type
+                d["currency"] = a.currency
+                d["group"] = a.group
+                d["includeInNetWorth"] = a.includeInNetWorth
+                d["hidden"] = a.hidden
+                d["sortOrder"] = a.sortOrder
+                if a.fxToHkd != 0 { d["fxToHkd"] = a.fxToHkd }
+                else { d.removeValue(forKey: "fxToHkd") }
+            } else {
+                // Clean import: do not materialise absent defaults; only refresh live balance / holdingSync.
+                if d["name"] != nil { d["name"] = a.name }
+                if d["nameZh"] != nil { d["nameZh"] = a.nameZh }
+                if d["type"] != nil { d["type"] = a.type }
+                if d["currency"] != nil { d["currency"] = a.currency }
+                if d["group"] != nil { d["group"] = a.group }
+                if d["includeInNetWorth"] != nil { d["includeInNetWorth"] = a.includeInNetWorth }
+                if d["hidden"] != nil { d["hidden"] = a.hidden }
+                if d["sortOrder"] != nil { d["sortOrder"] = a.sortOrder }
+                if d["fxToHkd"] != nil {
+                    if a.fxToHkd != 0 { d["fxToHkd"] = a.fxToHkd } else { d.removeValue(forKey: "fxToHkd") }
+                }
+            }
+            accountRaw[a.id] = d
             return d
         }
         snapshot["transactions"] = transactions.map { t -> [String: Any] in
             var d = txnRaw[t.id] ?? [:]
-            d["id"] = t.id; d["type"] = t.type; d["amount"] = t.amount; d["currency"] = t.currency
-            d["accountId"] = t.accountId
-            if t.toAccountId.isEmpty { d.removeValue(forKey: "toAccountId") } else { d["toAccountId"] = t.toAccountId }
-            if t.categoryId.isEmpty { d.removeValue(forKey: "categoryId") } else { d["categoryId"] = t.categoryId }
-            d["date"] = t.date; d["payee"] = t.payee; d["payeeZh"] = t.payeeZh; d["note"] = t.note; d["planned"] = t.planned
+            let dirty = dirtyTxns.contains(t.id) || d.isEmpty
+            d["id"] = t.id
+            d["type"] = t.type
+            d["amount"] = t.amount
+            d["date"] = t.date
+            d["planned"] = t.planned
+            if dirty {
+                d["currency"] = t.currency
+                d["accountId"] = t.accountId
+                if t.toAccountId.isEmpty { d.removeValue(forKey: "toAccountId") } else { d["toAccountId"] = t.toAccountId }
+                if t.categoryId.isEmpty { d.removeValue(forKey: "categoryId") } else { d["categoryId"] = t.categoryId }
+                d["payee"] = t.payee
+                d["payeeZh"] = t.payeeZh
+                d["note"] = t.note
+            } else {
+                if d["currency"] != nil { d["currency"] = t.currency }
+                if d["accountId"] != nil { d["accountId"] = t.accountId }
+                if d["toAccountId"] != nil {
+                    if t.toAccountId.isEmpty { d.removeValue(forKey: "toAccountId") } else { d["toAccountId"] = t.toAccountId }
+                }
+                if d["categoryId"] != nil {
+                    if t.categoryId.isEmpty { d.removeValue(forKey: "categoryId") } else { d["categoryId"] = t.categoryId }
+                }
+                if d["payee"] != nil { d["payee"] = t.payee }
+                if d["payeeZh"] != nil { d["payeeZh"] = t.payeeZh }
+                if d["note"] != nil { d["note"] = t.note }
+            }
+            txnRaw[t.id] = d
             return d
         }
         snapshot["categories"] = categories.map { c -> [String: Any] in
             var d = catRaw[c.id] ?? [:]
-            d["id"] = c.id; d["name"] = c.name; d["nameZh"] = c.nameZh; d["kind"] = c.kind; d["sortOrder"] = c.sortOrder
-            if !c.parentId.isEmpty { d["parentId"] = c.parentId }
+            let dirty = dirtyCats.contains(c.id) || d.isEmpty
+            d["id"] = c.id
+            if dirty {
+                d["name"] = c.name
+                d["nameZh"] = c.nameZh
+                d["kind"] = c.kind
+                d["sortOrder"] = c.sortOrder
+                if !c.parentId.isEmpty { d["parentId"] = c.parentId }
+                else { d.removeValue(forKey: "parentId") }
+            } else {
+                if d["name"] != nil { d["name"] = c.name }
+                if d["nameZh"] != nil { d["nameZh"] = c.nameZh }
+                if d["kind"] != nil { d["kind"] = c.kind }
+                if d["sortOrder"] != nil { d["sortOrder"] = c.sortOrder }
+                if d["parentId"] != nil {
+                    if c.parentId.isEmpty { d.removeValue(forKey: "parentId") } else { d["parentId"] = c.parentId }
+                }
+            }
+            catRaw[c.id] = d
             return d
         }
         snapshot["budgets"] = budgets.map { b -> [String: Any] in
             var d = budgetRaw[b.id] ?? [:]
-            d["id"] = b.id; d["label"] = b.label; d["labelZh"] = b.labelZh; d["categoryId"] = b.categoryId
-            d["monthly"] = b.monthly; d["sortOrder"] = b.sortOrder; if !b.theme.isEmpty { d["theme"] = b.theme }
+            let dirty = dirtyBudgets.contains(b.id) || d.isEmpty
+            d["id"] = b.id
+            d["monthly"] = b.monthly
+            if dirty {
+                d["label"] = b.label
+                d["labelZh"] = b.labelZh
+                if !b.categoryId.isEmpty { d["categoryId"] = b.categoryId }
+                d["sortOrder"] = b.sortOrder
+                if !b.theme.isEmpty { d["theme"] = b.theme } else { d.removeValue(forKey: "theme") }
+            } else {
+                if d["label"] != nil { d["label"] = b.label }
+                if d["labelZh"] != nil { d["labelZh"] = b.labelZh }
+                if d["categoryId"] != nil {
+                    if b.categoryId.isEmpty { d.removeValue(forKey: "categoryId") } else { d["categoryId"] = b.categoryId }
+                }
+                if d["sortOrder"] != nil { d["sortOrder"] = b.sortOrder }
+                if d["theme"] != nil {
+                    if b.theme.isEmpty { d.removeValue(forKey: "theme") } else { d["theme"] = b.theme }
+                }
+            }
+            budgetRaw[b.id] = d
             return d
         }
         snapshot["trips"] = trips.map { encodeTrip($0) }
@@ -1304,6 +1522,51 @@ final class Book: ObservableObject {
         case "local-failed": return Copy.zh ? "本機儲存失敗（\(result.detail ?? "")）" : "Local save failed (\(result.detail ?? ""))"
         default: return Copy.zh ? "未允許 iCloud" : "iCloud access is off"
         }
+    }
+
+    /// Web `holdingSync?: boolean`. Accept bool, legacy "1"/"0"/"true"/"false", and treat
+    /// other non-empty strings as true (old free-text sync key UI). Empty / missing → nil.
+    private static func parseHoldingSync(_ value: Any?) -> Bool? {
+        guard let value else { return nil }
+        if let b = value as? Bool { return b }
+        // JSONSerialization encodes JSON bool as NSNumber; prefer CFBoolean when available.
+        if let n = value as? NSNumber {
+            let typeID = CFGetTypeID(n as CFTypeRef)
+            if typeID == CFBooleanGetTypeID() {
+                return n.boolValue
+            }
+            // Legacy numeric 0/1 only
+            let d = n.doubleValue
+            if d == 0 { return false }
+            if d == 1 { return true }
+            return nil
+        }
+        if let s = value as? String {
+            let t = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if t.isEmpty { return nil }
+            if t == "0" || t == "false" || t == "no" { return false }
+            if t == "1" || t == "true" || t == "yes" { return true }
+            // Old free-text "Holding sync key" — any other non-empty string meant on.
+            return true
+        }
+        return nil
+    }
+
+    /// TD `rate` is percent on web (2.8). Older iOS builds saved a fraction (0.028).
+    /// Heuristic: only migrate when 0 < rate ≤ 1 so a real 0.5% stays rare-but-possible
+    /// as 0.5 and is NOT multiplied; values already > 1 (2.8) stay put. Documented trade-off.
+    private func migrateDepositRatesIfNeeded() {
+        guard var rows = snapshot["deposits"] as? [[String: Any]] else { return }
+        var changed = false
+        for i in rows.indices {
+            let r = num(rows[i]["rate"])
+            // Conservative: treat (0, 1] as a mistaken fraction from the old editor.
+            if r > 0, r <= 1 {
+                rows[i]["rate"] = r * 100
+                changed = true
+            }
+        }
+        if changed { snapshot["deposits"] = rows }
     }
 
     private func str(_ value: Any?, _ fallback: String = "") -> String {

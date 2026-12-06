@@ -1123,6 +1123,8 @@ struct TxDetail: View {
         tripId = book.tripId(of: tx.id)
         adhoc = book.txnIsAdhoc(tx.id) || book.infersAdhoc(categoryId: tx.categoryId)
         housing = book.txnIsHousing(tx.id)
+        let dest = book.txnDestAmount(of: tx.id)
+        if dest > 0 { destAmount = dest == dest.rounded() ? String(Int(dest)) : String(dest) }
         if toAccountId.isEmpty {
             toAccountId = book.accounts.first { $0.type == "mortgage" }?.id
                 ?? moneyAccounts(book).first { $0.id != accountId }?.id ?? ""
@@ -1144,6 +1146,7 @@ struct TxDetail: View {
             return
         }
         let ccy = kind == "miles" ? "MILES" : currency
+        let dest = PadMath.resolve(destAmount)
         book.updateTransaction(
             tx.id,
             amount: amt,
@@ -1158,7 +1161,9 @@ struct TxDetail: View {
             time: time,
             planned: !paid,
             adhoc: kind == "expense" ? adhoc : false,
-            housing: housing
+            housing: housing,
+            destAmount: kind == "transfer" && dest > 0 ? dest : nil,
+            setDestAmount: kind == "transfer"
         )
         dismiss()
     }
@@ -1789,10 +1794,19 @@ struct AccountComposerSheet: View {
         let finalGroup = Copy.groupFor(type)
         let finalCcy = type == "miles" ? "MILES" : (currency == "MILES" ? "HKD" : currency)
         if let account {
+            let enName: String
+            let zhName: String
+            if Copy.zh {
+                zhName = n
+                enName = (account.name.isEmpty || account.name == account.nameZh) ? n : account.name
+            } else {
+                enName = n
+                zhName = (account.nameZh.isEmpty || account.nameZh == account.name) ? n : account.nameZh
+            }
             book.updateAccount(
                 account.id,
-                name: n,
-                nameZh: n,
+                name: enName,
+                nameZh: zhName,
                 balance: bal,
                 include: forcedInclude,
                 type: type,
@@ -2461,7 +2475,7 @@ struct BudgetPage: View {
 
 
     private func budgetCapRow(_ cap: Cap, editing: Bool) -> some View {
-        let used = book.spent(in: month, category: cap.categoryId)
+        let used = book.spent(in: month, category: cap.categoryId.isEmpty ? nil : cap.categoryId, theme: cap.theme.isEmpty ? nil : cap.theme)
         let left = cap.monthly - used
         return Button {
             if !editing { editCapRow = cap }

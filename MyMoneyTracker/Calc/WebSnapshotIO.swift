@@ -8,7 +8,8 @@ enum WebSnapshotIOError: Error, Equatable {
 
 /// Native import/export of the web app JSON backup shape (`exportSnapshot`).
 enum WebSnapshotIO {
-    static let storeKeys = [
+    /// Known array/object stores filled with `[]` when absent so the app can read them.
+    static let defaultEmptyArrayKeys = [
         "accounts", "categories", "transactions", "recurring", "budgets", "trips",
         "goals", "allowances", "oneOffs", "fxRates", "snapshots", "adhocBudgets",
         "deposits", "promoSavings", "yearlyPlans", "wishlist", "holdings",
@@ -16,6 +17,7 @@ enum WebSnapshotIO {
     ]
 
     /// Accepts web `AppSnapshot` JSON or an IndexedDB dump keyed by store names.
+    /// Preserves unknown top-level keys (lastFxSyncAt, fcConfirmedFacts, tripLibrary, …).
     static func parse(_ data: Data) throws -> [String: Any] {
         let obj: Any
         do {
@@ -41,19 +43,18 @@ enum WebSnapshotIO {
         let txs = dict["transactions"] as? [[String: Any]] ?? []
         if accounts.isEmpty && txs.isEmpty { throw WebSnapshotIOError.emptyLedger }
 
-        var snap: [String: Any] = [:]
-        for key in storeKeys {
-            snap[key] = dict[key] ?? []
+        // Start from the full dict so unknown top-level keys survive round-trip.
+        var snap = dict
+        for key in defaultEmptyArrayKeys {
+            if snap[key] == nil { snap[key] = [] }
         }
-        snap["mortgage"] = dict["mortgage"] ?? []
-        snap["retirement"] = dict["retirement"] ?? []
-        snap["lifePlan"] = dict["lifePlan"] ?? dict["lifePlans"] ?? []
-        snap["schemaVersion"] = dict["schemaVersion"] ?? 3
-        snap["exportedAt"] = dict["exportedAt"] ?? ISO8601DateFormatter().string(from: Date())
-        snap["annualTravelBudget"] = dict["annualTravelBudget"] ?? 0
-        snap["defaultCurrency"] = dict["defaultCurrency"] ?? "HKD"
-        if let mode = dict["budgetTargetMode"] { snap["budgetTargetMode"] = mode }
-        if let dep = dict["depositCategoryId"] { snap["depositCategoryId"] = dep }
+        if snap["mortgage"] == nil { snap["mortgage"] = [] }
+        if snap["retirement"] == nil { snap["retirement"] = [] }
+        if snap["lifePlan"] == nil { snap["lifePlan"] = dict["lifePlans"] ?? [] }
+        if snap["schemaVersion"] == nil { snap["schemaVersion"] = 3 }
+        if snap["exportedAt"] == nil { snap["exportedAt"] = ISO8601DateFormatter().string(from: Date()) }
+        if snap["annualTravelBudget"] == nil { snap["annualTravelBudget"] = 0 }
+        if snap["defaultCurrency"] == nil { snap["defaultCurrency"] = "HKD" }
         return snap
     }
 
@@ -65,4 +66,11 @@ enum WebSnapshotIO {
         if out["lifePlans"] == nil, let life = out["lifePlan"] { out["lifePlans"] = life }
         return try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
     }
+
+    /// Keys that may differ after a lossless Book import→export without user edits.
+    /// Keep this list tight; golden tests fail if anything else drifts.
+    static let roundTripWhitelist: Set<String> = [
+        "exportedAt", // always refreshed on encode
+        "lifePlans",  // mirror of lifePlan added on encode when absent
+    ]
 }

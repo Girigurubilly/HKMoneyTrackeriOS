@@ -470,7 +470,8 @@ struct AddSheet: View {
         guard amt > 0 else { return }
         guard !accountId.isEmpty else { return }
         if kind == "transfer" {
-            book.addTransaction(type: "transfer", amount: amt, accountId: accountId, toAccountId: toAccountId, categoryId: "", date: day, note: note, tripId: tripId, planned: !paid, currency: currency, time: time)
+            let dest = PadMath.resolve(destAmount)
+            book.addTransaction(type: "transfer", amount: amt, accountId: accountId, toAccountId: toAccountId, categoryId: "", date: day, note: note, tripId: tripId, planned: !paid, currency: currency, time: time, destAmount: dest > 0 ? dest : nil)
         } else if doSplit {
             let p = PadMath.resolve(principal)
             let i = PadMath.resolve(interest)

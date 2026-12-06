@@ -1896,7 +1896,7 @@ struct FxEditor: View {
                             Text(Self.flag(item)).font(.system(size: 22))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(item).foregroundStyle(Ink.foreground)
-                                Text(Copy.zh ? "每 1 港元" : "Per 1 HKD").font(.system(size: 11)).foregroundStyle(Ink.muted)
+                                Text(Copy.zh ? "1 \(item) → 港元" : "1 \(item) → HKD").font(.system(size: 11)).foregroundStyle(Ink.muted)
                             }
                             Spacer()
                             Text(String(format: "%.4f", book.rates[item] ?? 0)).monospacedDigit().foregroundStyle(Ink.foreground)
@@ -1909,7 +1909,7 @@ struct FxEditor: View {
             Card {
                 HStack {
                     Text(code).foregroundStyle(Ink.foreground)
-                    TextField(Copy.zh ? "每港元" : "Per HKD", text: $rate).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
+                    TextField(Copy.zh ? "1 \(code) → 港元" : "1 \(code) → HKD", text: $rate).keyboardType(.decimalPad).multilineTextAlignment(.trailing)
                 }
                 .padding(16)
             }
