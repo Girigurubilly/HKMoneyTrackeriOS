@@ -627,6 +627,31 @@ struct ReportDetail: View {
                 }
                 .padding(16)
             }
+            if owed > 0 {
+                Text(Copy.zh ? "利率壓力測試" : "Rate stress")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                Card {
+                    stressHeader
+                    ForEach(Array(stressRows(owed: owed, rate: rate, pay: pay).enumerated()), id: \.offset) { index, item in
+                        if index > 0 { Hairline() }
+                        HStack(spacing: 8) {
+                            Text(item.0).frame(width: 72, alignment: .leading)
+                            Text(Copy.money(item.1, "HKD")).frame(maxWidth: .infinity, alignment: .trailing)
+                            Text((item.2 >= 0 ? "+" : "−") + Copy.money(abs(item.2), "HKD"))
+                                .foregroundStyle(Ink.expense)
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .font(.system(size: 13, weight: .medium)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 12).frame(minHeight: 44)
+                    }
+                }
+                Text(Copy.zh ? "未來 12 期" : "Next 12 payments")
+                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(Ink.muted).padding(.horizontal, 20)
+                ViewThatFits(in: .horizontal) {
+                    monthTable(owed: owed, rate: rate, pay: pay, showBalance: true).fixedSize(horizontal: true, vertical: false)
+                    monthTable(owed: owed, rate: rate, pay: pay, showBalance: false)
+                }
+            }
             Button(Copy.zh ? "更新按揭" : "Update mortgage") { editMortgage = true }
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color.white)
@@ -639,6 +664,82 @@ struct ReportDetail: View {
         .sheet(isPresented: $editMortgage) {
             RecordEdit(storeKey: "mortgage", rowId: row?["id"] as? String)
         }
+    }
+    private var stressHeader: some View {
+        HStack(spacing: 8) {
+            Text(Copy.zh ? "加息" : "Rise").frame(width: 72, alignment: .leading)
+            Text(Copy.zh ? "新供款" : "New payment").frame(maxWidth: .infinity, alignment: .trailing)
+            Text(Copy.zh ? "增幅" : "Change").frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
+        .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 4)
+    }
+    private func stressRows(owed: Double, rate: Double, pay: Double) -> [(String, Double, Double)] {
+        let annual = rate > 1 ? rate / 100 : rate
+        let base = installment(owed: owed, annual: annual, pay: pay)
+        return [0.005, 0.01, 0.015, 0.02].map { shock in
+            let next = installment(owed: owed, annual: annual + shock, pay: 0)
+            return (String(format: "+%.2f%%", shock * 100), next, next - base)
+        }
+    }
+    private func installment(owed: Double, annual: Double, pay: Double) -> Double {
+        let months = monthsLeft()
+        let stored = normalizedRate(book.rawRows("mortgage").first)
+        if pay > 0, abs(annual - stored) < 0.000001 { return pay }
+        let r = annual / 12
+        if r == 0 { return owed / months }
+        return owed * r / (1 - pow(1 + r, -months))
+    }
+    private func monthsLeft() -> Double {
+        let n = (book.rawRows("mortgage").first?["remainingMonths"] as? NSNumber)?.doubleValue ?? 0
+        return n > 0 ? n : 240
+    }
+    private func normalizedRate(_ row: [String: Any]?) -> Double {
+        let rate = (row?["rate"] as? NSNumber)?.doubleValue ?? 0
+        return rate > 1 ? rate / 100 : rate
+    }
+    private func monthTable(owed: Double, rate: Double, pay: Double, showBalance: Bool) -> some View {
+        let rows = schedule(owed: owed, rate: rate, pay: pay)
+        return Card {
+            HStack(spacing: 8) {
+                Text(Copy.zh ? "月份" : "Month").frame(width: 72, alignment: .leading)
+                Text(Copy.zh ? "供款" : "Payment").frame(width: 108, alignment: .trailing)
+                Text(Copy.zh ? "利息" : "Interest").frame(width: 108, alignment: .trailing)
+                if showBalance { Text(Copy.zh ? "尚欠" : "Balance").frame(width: 132, alignment: .trailing) }
+            }
+            .font(.system(size: 11, weight: .semibold)).foregroundStyle(Ink.muted)
+            .padding(.horizontal, 12).padding(.top, 10)
+            ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                Hairline()
+                HStack(spacing: 8) {
+                    Text(row.0).foregroundStyle(Ink.muted).frame(width: 72, alignment: .leading)
+                    Text(Copy.money(row.1, "HKD")).frame(width: 108, alignment: .trailing)
+                    Text(Copy.money(row.2, "HKD")).foregroundStyle(Ink.expense).frame(width: 108, alignment: .trailing)
+                    if showBalance { Text(Copy.money(row.3, "HKD")).frame(width: 132, alignment: .trailing) }
+                }
+                .font(.system(size: 13)).monospacedDigit().lineLimit(1)
+                .padding(.horizontal, 12).frame(minHeight: 40)
+            }
+        }
+    }
+    private func schedule(owed: Double, rate: Double, pay: Double) -> [(String, Double, Double, Double)] {
+        let annual = rate > 1 ? rate / 100 : rate
+        let payment = installment(owed: owed, annual: annual, pay: pay)
+        let r = annual / 12
+        var balance = owed
+        var rows: [(String, Double, Double, Double)] = []
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM"
+        for i in 0..<12 {
+            guard balance > 0.5 else { break }
+            let interest = balance * r
+            let principal = min(max(0, payment - interest), balance)
+            balance = max(0, balance - principal)
+            let date = Calendar.current.date(byAdding: .month, value: i, to: Date()) ?? Date()
+            rows.append((formatter.string(from: date), payment, interest, balance))
+        }
+        return rows
     }
     private func livingTile(_ title: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
