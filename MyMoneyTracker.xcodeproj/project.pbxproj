@@ -45,6 +45,9 @@
 		A1C000000000000000000092 /* RetirementDepositsViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000093 /* RetirementDepositsViews.swift */; };
 		A1C000000000000000000090 /* CategoryIcons.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000091 /* CategoryIcons.swift */; };
 		A1C000000000000000000065 /* QuoteFetch.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C000000000000000000075 /* QuoteFetch.swift */; };
+		A1C0000000000000000000A0 /* LedgerCalc.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1C0000000000000000000A1 /* LedgerCalc.swift */; };
+		A1T000000000000000000001 /* CalcLogicTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1T000000000000000000011 /* CalcLogicTests.swift */; };
+		A1T000000000000000000002 /* RoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1T000000000000000000012 /* RoundTripTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -89,10 +92,21 @@
 		A1C000000000000000000093 /* RetirementDepositsViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RetirementDepositsViews.swift; sourceTree = "<group>"; };
 		A1C000000000000000000091 /* CategoryIcons.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CategoryIcons.swift; sourceTree = "<group>"; };
 		A1C000000000000000000075 /* QuoteFetch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/QuoteFetch.swift; sourceTree = "<group>"; };
+		A1C0000000000000000000A1 /* LedgerCalc.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Calc/LedgerCalc.swift; sourceTree = "<group>"; };
+		A1T000000000000000000010 /* MyMoneyTrackerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = MyMoneyTrackerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1T000000000000000000011 /* CalcLogicTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalcLogicTests.swift; sourceTree = "<group>"; };
+		A1T000000000000000000012 /* RoundTripTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoundTripTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A10000000000000000000031 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1T000000000000000000031 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -106,6 +120,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000041 /* MyMoneyTracker */,
+				A1T000000000000000000040 /* MyMoneyTrackerTests */,
 				A10000000000000000000042 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -137,6 +152,7 @@
 				A1C000000000000000000014 /* YearlyProjectionCalc.swift */,
 				A1C000000000000000000015 /* LifePlanCalc.swift */,
 				A1C000000000000000000016 /* WebSnapshotIO.swift */,
+				A1C0000000000000000000A1 /* LedgerCalc.swift */,
 				A1C000000000000000000017 /* PlanningViews.swift */,
 				A1000000000000000000001B /* BookMigrator.swift */,
 				A1000000000000000000001C /* Chrome.swift */,
@@ -160,8 +176,18 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000010 /* MyMoneyTracker.app */,
+				A1T000000000000000000010 /* MyMoneyTrackerTests.xctest */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		A1T000000000000000000040 /* MyMoneyTrackerTests */ = {
+			isa = PBXGroup;
+			children = (
+				A1T000000000000000000011 /* CalcLogicTests.swift */,
+				A1T000000000000000000012 /* RoundTripTests.swift */,
+			);
+			path = MyMoneyTrackerTests;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -184,6 +210,24 @@
 			productReference = A10000000000000000000010 /* MyMoneyTracker.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A1T000000000000000000050 /* MyMoneyTrackerTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1T000000000000000000070;
+			buildPhases = (
+				A1T000000000000000000051 /* Sources */,
+				A1T000000000000000000031 /* Frameworks */,
+				A1T000000000000000000052 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1T000000000000000000060 /* PBXTargetDependency */,
+			);
+			name = MyMoneyTrackerTests;
+			productName = MyMoneyTrackerTests;
+			productReference = A1T000000000000000000010 /* MyMoneyTrackerTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -202,6 +246,10 @@
 							};
 						};
 					};
+					A1T000000000000000000050 = {
+						CreatedOnToolsVersion = 16.0;
+						TestTargetID = A10000000000000000000050;
+					};
 				};
 			};
 			buildConfigurationList = A10000000000000000000061;
@@ -219,6 +267,7 @@
 			projectRoot = "";
 			targets = (
 				A10000000000000000000050 /* MyMoneyTracker */,
+				A1T000000000000000000050 /* MyMoneyTrackerTests */,
 			);
 		};
 /* End PBXProject section */
@@ -231,6 +280,13 @@
 				A10000000000000000000023 /* Assets.xcassets in Resources */,
 				A10000000000000000000024 /* PrivacyInfo.xcprivacy in Resources */,
 				A10000000000000000000025 /* InfoPlist.strings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1T000000000000000000052 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -270,6 +326,7 @@
 				A1C000000000000000000004 /* YearlyProjectionCalc.swift in Sources */,
 				A1C000000000000000000005 /* LifePlanCalc.swift in Sources */,
 				A1C000000000000000000006 /* WebSnapshotIO.swift in Sources */,
+				A1C0000000000000000000A0 /* LedgerCalc.swift in Sources */,
 				A1C000000000000000000007 /* PlanningViews.swift in Sources */,
 				A1000000000000000000002B /* BookMigrator.swift in Sources */,
 				A1000000000000000000002C /* Chrome.swift in Sources */,
@@ -279,7 +336,34 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1T000000000000000000051 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A1T000000000000000000001 /* CalcLogicTests.swift in Sources */,
+				A1T000000000000000000002 /* RoundTripTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		A1T000000000000000000061 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A10000000000000000000060 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000050;
+			remoteInfo = MyMoneyTracker;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		A1T000000000000000000060 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000050 /* MyMoneyTracker */;
+			targetProxy = A1T000000000000000000061 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
 		A10000000000000000000016 /* InfoPlist.strings */ = {
@@ -389,6 +473,44 @@
 			};
 			name = Release;
 		};
+		A1T000000000000000000073 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = hk.giriguru.mymoneytracker.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MyMoneyTracker.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MyMoneyTracker";
+			};
+			name = Debug;
+		};
+		A1T000000000000000000074 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = hk.giriguru.mymoneytracker.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MyMoneyTracker.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MyMoneyTracker";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -406,6 +528,15 @@
 			buildConfigurations = (
 				A10000000000000000000073 /* Debug */,
 				A10000000000000000000074 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1T000000000000000000070 /* Build configuration list for PBXNativeTarget "MyMoneyTrackerTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1T000000000000000000073 /* Debug */,
+				A1T000000000000000000074 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
