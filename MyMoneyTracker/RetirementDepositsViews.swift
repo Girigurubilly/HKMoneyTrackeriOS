@@ -610,8 +610,9 @@ struct TimeDepositEditor: View {
         bank = (row["bank"] as? String) ?? ""
         amount = fmt(row["amount"])
         currency = (row["currency"] as? String) ?? "HKD"
+        // Rate is percent (web). Legacy fractions (0 < r ≤ 1) were migrated in Book.applySnapshot.
         let r = (row["rate"] as? NSNumber)?.doubleValue ?? 0
-        rate = String(format: "%g", r > 1 ? r : r * 100)
+        rate = String(format: "%g", r)
         startDate = (row["startDate"] as? String) ?? ""
         endDate = (row["endDate"] as? String) ?? ""
         interest = fmt(row["interest"])
@@ -627,14 +628,14 @@ struct TimeDepositEditor: View {
 
     private func save() {
         let id = rowId ?? "td-\(UUID().uuidString.prefix(8).lowercased())"
-        let rateRaw = PadMath.resolve(rate)
-        let rateFrac = rateRaw > 1 ? rateRaw / 100 : rateRaw
+        // Web TD `rate` is percent (2.8), not a fraction. Field label is "Annual rate %".
+        let ratePct = PadMath.resolve(rate)
         var row: [String: Any] = [
             "id": id,
             "bank": bank,
             "amount": PadMath.resolve(amount),
             "currency": currency.isEmpty ? "HKD" : currency,
-            "rate": rateFrac,
+            "rate": ratePct,
             "startDate": startDate,
             "endDate": endDate,
             "interest": PadMath.resolve(interest),

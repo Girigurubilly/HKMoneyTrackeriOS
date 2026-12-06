@@ -6,7 +6,7 @@ struct Account: Identifiable, Hashable {
     var includeInNetWorth: Bool
     var hidden: Bool
     var sortOrder: Int
-    var holdingSync: String
+    var holdingSync: Bool?
     var fxToHkd: Double
 }
 
@@ -394,7 +394,8 @@ final class Book: ObservableObject {
         group: String? = nil,
         currency: String? = nil,
         hidden: Bool? = nil,
-        holdingSync: String? = nil,
+        holdingSync: Bool? = nil,
+        setHoldingSync: Bool = false,
         fxToHkd: Double? = nil
     ) {
         guard let index = accounts.firstIndex(where: { $0.id == id }) else { return }
@@ -406,7 +407,7 @@ final class Book: ObservableObject {
         if let group { accounts[index].group = group }
         if let currency { accounts[index].currency = currency }
         if let hidden { accounts[index].hidden = hidden }
-        if let holdingSync { accounts[index].holdingSync = holdingSync }
+        if setHoldingSync { accounts[index].holdingSync = holdingSync }
         if let fxToHkd { accounts[index].fxToHkd = fxToHkd }
         persist()
     }
@@ -676,22 +677,59 @@ final class Book: ObservableObject {
     }
 
     func saveLifePlan(_ inputs: LifePlanInputs, birthday: String = "") {
-        var personal: [String: Any] = [
-            "retireAge": inputs.plannedRetireAge,
-            "planEndAge": inputs.planEndAge,
-            "currentAge": inputs.currentAge,
-        ]
-        if !birthday.isEmpty { personal["birthday"] = birthday }
-        let row: [String: Any] = [
-            "personal": personal,
-            "spend": ["monthlyLifestyle": inputs.monthlyLifestyle, "coreMonthly": inputs.monthlyLifestyle],
-            "returns": [
-                "preRetireReturn": inputs.preReturn,
-                "postRetireReturn": inputs.postReturn,
-                "inflation": inputs.inflation,
-            ],
-        ]
-        snapshot["lifePlan"] = [row]
+        // Merge into the existing web-shaped lifePlan row — never replace wholesale
+        // (preserves currentJob / spendingStages / mortgage / inheritedProperty / …).
+        var existing: [String: Any] = [:]
+        var storeAsArray = true
+        if let arr = snapshot["lifePlan"] as? [[String: Any]], let first = arr.first {
+            existing = first
+            storeAsArray = true
+        } else if let one = snapshot["lifePlan"] as? [String: Any] {
+            existing = one
+            storeAsArray = false
+        } else if let arr = snapshot["lifePlans"] as? [[String: Any]], let first = arr.first {
+            existing = first
+            storeAsArray = true
+        }
+
+        var personal = existing["personal"] as? [String: Any] ?? [:]
+        personal["retireAge"] = inputs.plannedRetireAge
+        personal["planEndAge"] = inputs.planEndAge
+        personal["currentAge"] = inputs.currentAge
+        if !birthday.isEmpty {
+            personal["birthday"] = birthday
+            // Web uses dateOfBirth; keep both in sync when the UI supplies a birthday.
+            if personal["dateOfBirth"] == nil { personal["dateOfBirth"] = birthday }
+        }
+
+        var spend = existing["spend"] as? [String: Any] ?? [:]
+        spend["monthlyLifestyle"] = inputs.monthlyLifestyle
+        spend["coreMonthly"] = inputs.monthlyLifestyle
+
+        var returns = existing["returns"] as? [String: Any] ?? [:]
+        returns["preRetireReturn"] = inputs.preReturn
+        returns["postRetireReturn"] = inputs.postReturn
+        returns["inflation"] = inputs.inflation
+
+        existing["personal"] = personal
+        existing["spend"] = spend
+        existing["returns"] = returns
+        if existing["id"] == nil { existing["id"] = "life-plan-default" }
+
+        if storeAsArray {
+            if var arr = snapshot["lifePlan"] as? [[String: Any]], !arr.isEmpty {
+                arr[0] = existing
+                snapshot["lifePlan"] = arr
+            } else if var arr = snapshot["lifePlans"] as? [[String: Any]], !arr.isEmpty {
+                arr[0] = existing
+                snapshot["lifePlans"] = arr
+                snapshot["lifePlan"] = arr
+            } else {
+                snapshot["lifePlan"] = [existing]
+            }
+        } else {
+            snapshot["lifePlan"] = existing
+        }
         persist()
     }
 
@@ -717,7 +755,7 @@ final class Book: ObservableObject {
         let id = UUID().uuidString
         let group = Copy.groupFor(type)
         let order = (accounts.filter { Copy.groupFor($0.type) == group }.map(\.sortOrder).max() ?? -1) + 1
-        accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, group: group, balance: balance, includeInNetWorth: type != "miles", hidden: false, sortOrder: order, holdingSync: "", fxToHkd: 0))
+        accounts.append(Account(id: id, name: name, nameZh: name, type: type, currency: currency, group: group, balance: balance, includeInNetWorth: type != "miles", hidden: false, sortOrder: order, holdingSync: nil, fxToHkd: 0))
         accountRaw[id] = [:]
         persist()
     }
@@ -1183,10 +1221,11 @@ final class Book: ObservableObject {
 
     private func applySnapshot(_ obj: [String: Any]) {
         snapshot = obj
+        migrateDepositRatesIfNeeded()
         let acc = (obj["accounts"] as? [[String: Any]] ?? []).map { dict -> Account in
             let id = str(dict["id"])
             accountRaw[id] = dict
-            return Account(id: id, name: str(dict["name"]), nameZh: str(dict["nameZh"]), type: str(dict["type"]), currency: str(dict["currency"], "HKD"), group: str(dict["group"], Copy.groupFor(str(dict["type"]))), balance: num(dict["balance"]), includeInNetWorth: dict["includeInNetWorth"] as? Bool ?? true, hidden: dict["hidden"] as? Bool ?? false, sortOrder: Int(num(dict["sortOrder"])), holdingSync: str(dict["holdingSync"]), fxToHkd: num(dict["fxToHkd"]))
+            return Account(id: id, name: str(dict["name"]), nameZh: str(dict["nameZh"]), type: str(dict["type"]), currency: str(dict["currency"], "HKD"), group: str(dict["group"], Copy.groupFor(str(dict["type"]))), balance: num(dict["balance"]), includeInNetWorth: dict["includeInNetWorth"] as? Bool ?? true, hidden: dict["hidden"] as? Bool ?? false, sortOrder: Int(num(dict["sortOrder"])), holdingSync: Self.parseHoldingSync(dict["holdingSync"]), fxToHkd: num(dict["fxToHkd"]))
         }
         let txs = (obj["transactions"] as? [[String: Any]] ?? []).map { dict -> Txn in
             let id = str(dict["id"])
@@ -1225,7 +1264,9 @@ final class Book: ObservableObject {
             var d = accountRaw[a.id] ?? [:]
             d["id"] = a.id; d["name"] = a.name; d["nameZh"] = a.nameZh; d["type"] = a.type
             d["currency"] = a.currency; d["balance"] = a.balance; d["includeInNetWorth"] = a.includeInNetWorth
-            d["group"] = a.group; d["hidden"] = a.hidden; d["sortOrder"] = a.sortOrder; d["holdingSync"] = a.holdingSync; if a.fxToHkd != 0 { d["fxToHkd"] = a.fxToHkd }
+            d["group"] = a.group; d["hidden"] = a.hidden; d["sortOrder"] = a.sortOrder
+            if let hs = a.holdingSync { d["holdingSync"] = hs } else { d.removeValue(forKey: "holdingSync") }
+            if a.fxToHkd != 0 { d["fxToHkd"] = a.fxToHkd }
             return d
         }
         snapshot["transactions"] = transactions.map { t -> [String: Any] in

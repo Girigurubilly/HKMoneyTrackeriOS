@@ -1483,7 +1483,7 @@ struct AccountComposerSheet: View {
     @State private var type = "current"
     @State private var group = "cash"
     @State private var currency = "HKD"
-    @State private var holdingSync = ""
+    @State private var holdingSyncOn = false
     @State private var fx = ""
     @State private var showPad = true
     @State private var showMore = false
@@ -1628,17 +1628,10 @@ struct AccountComposerSheet: View {
                 }
                 toggleRow(Copy.zh ? "隱藏帳戶" : "Hidden", isOn: hidden) { hidden.toggle() }
                 if type == "investment" {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(Copy.zh ? "持股同步鍵" : "Holding sync key")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Ink.muted)
-                            .padding(.horizontal, 16)
-                            .padding(.top, 10)
-                        TextField("", text: $holdingSync)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: 44)
-                    }
-                    .overlay(alignment: .bottom) { Ink.line.frame(height: 1) }
+                    toggleRow(
+                        Copy.zh ? "同步持股" : "Sync holdings",
+                        isOn: holdingSyncOn
+                    ) { holdingSyncOn.toggle() }
                 }
                 if currency != "HKD" && type != "miles" {
                     VStack(alignment: .leading, spacing: 0) {
@@ -1769,7 +1762,7 @@ struct AccountComposerSheet: View {
             type = "current"
             group = "cash"
             currency = "HKD"
-            holdingSync = ""
+            holdingSyncOn = false
             fx = ""
             showPad = true
             showMore = false
@@ -1782,7 +1775,7 @@ struct AccountComposerSheet: View {
         type = account.type
         group = account.group.isEmpty ? Copy.groupFor(account.type) : account.group
         currency = account.currency
-        holdingSync = account.holdingSync
+        holdingSyncOn = account.holdingSync ?? false
         fx = account.fxToHkd > 0 ? String(format: "%g", account.fxToHkd) : ""
         showPad = false
         showMore = true
@@ -1806,7 +1799,8 @@ struct AccountComposerSheet: View {
                 group: finalGroup,
                 currency: finalCcy,
                 hidden: hidden,
-                holdingSync: type == "investment" ? holdingSync : "",
+                holdingSync: type == "investment" ? holdingSyncOn : nil,
+                setHoldingSync: true,
                 fxToHkd: PadMath.resolve(fx)
             )
         } else {
@@ -1822,7 +1816,8 @@ struct AccountComposerSheet: View {
                     group: finalGroup,
                     currency: finalCcy,
                     hidden: hidden,
-                    holdingSync: type == "investment" ? holdingSync : "",
+                    holdingSync: type == "investment" ? holdingSyncOn : nil,
+                    setHoldingSync: true,
                     fxToHkd: PadMath.resolve(fx)
                 )
             }
